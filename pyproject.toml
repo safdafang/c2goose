@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "c2goose"
+dynamic = ["version"]
+description = "Generate checked, target-specific Goose bindings from C headers"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = ["libclang==18.1.1"]
+keywords = ["goose", "ffi", "bindings", "c", "libclang", "code-generation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Code Generators",
+]
+
+[project.urls]
+Homepage = "https://github.com/safdafang/c2goose"
+Issues = "https://github.com/safdafang/c2goose/issues"
+Changelog = "https://github.com/safdafang/c2goose/blob/main/CHANGELOG.md"
+
+[project.scripts]
+c2goose = "c2goose.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "c2goose.__version__" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
