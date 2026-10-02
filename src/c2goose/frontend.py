@@ -1,0 +1,222 @@
+"""Preprocess the translation unit and collect source-located declarations."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from functools import cache
+from pathlib import Path
+
+from clang.cindex import CursorKind as CK
+from clang.cindex import TranslationUnit
+from clang.cindex import TypeKind as TK
+
+from .clangx import libclang_major
+from .macros import evaluate_macros, shape
+from .mapping import FUNCTION_KINDS, Unsupported, is_va_list, nameable, scalar
+
+INPUT_NAME = "c2goose_input.c"
+
+NOT_DECLARATIONS = {CK.MACRO_INSTANTIATION, CK.INCLUSION_DIRECTIVE}
+RECORD_KINDS = (CK.STRUCT_DECL, CK.UNION_DECL)
+TAG_KINDS = (CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL)
+
+
+def parse_errors(index, path, args, source=None, detailed=False):
+    tu = index.parse(
+        str(path),
+        args=args,
+        unsaved_files=[(str(path), source)] if source is not None else [],
+        options=TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD if detailed else 0,
+    )
+    return tu, [d for d in tu.diagnostics if d.severity >= d.Error]
+
+
+def parse(index, path, args, source=None, detailed=False):
+    tu, errors = parse_errors(index, path, args, source, detailed)
+    if errors:
+        raise ValueError("\n".join(str(d) for d in errors[:12]))
+    return tu
+
+
+def headers_source(files):
+    return (
+        PRELUDE
+        + STANDARD_INCLUDES
+        + "\n".join('#include "' + p.as_posix() + '"' for p in files)
+        + "\n"
+    )
+
+
+def included(tu):
+    return {os.path.realpath(i.include.name) for i in tu.get_includes()}
+
+
+def collect(index, files, args, helper, b):
+    cfg = b.cfg
+    source = headers_source(files)
+    unit = Path(INPUT_NAME).resolve()
+    tu = parse(index, unit, args, source + helper + "\n" + ABI_PROBE + LATE_INCLUDES, True)
+    file_set = set(files) | {unit}
+
+    def located(n):
+        return n.location.file and Path(n.location.file.name).resolve() in file_set
+
+    nodes = [
+        top for top in tu.cursor.get_children() if top.kind not in NOT_DECLARATIONS and located(top)
+    ]
+    checks, b.guard = abi_checks(n for n in nodes if Path(n.location.file.name) == unit)
+    b.native_checks.extend((None, c) for c in checks)
+    definitions = {c.spelling: c for c in tu.cursor.get_children() if c.kind == CK.MACRO_DEFINITION}
+    b.macros = set(definitions)
+    tops = [n for n in nodes if Path(n.location.file.name) != unit or n.kind == CK.FUNCTION_DECL]
+    nodes = []
+    for top in tops:
+        if top.kind in RECORD_KINDS and top.is_definition():
+            nodes.extend(nested_tags(top))
+        nodes.append(top)
+
+    allow = [re.compile(p) for p in cfg.get("allow", [".*"])]
+    block = [re.compile(p) for p in cfg.get("block", [])]
+
+    def selected(name):
+        return any(r.fullmatch(name) for r in allow) and not any(r.fullmatch(name) for r in block)
+
+    macros = {}
+    for n in nodes:
+        if n.kind == CK.MACRO_DEFINITION:
+            macros[n.spelling] = n
+    candidates = {name: n for name, n in macros.items() if selected(name) and shape(n) is None}
+    values = evaluate_macros(index, parse_errors, unit, args, source, candidates, definitions)
+
+    wanted = set(cfg.get("addresses", []))
+    for n in nodes:
+        if n.kind == CK.FUNCTION_DECL and n.spelling in wanted and n.spelling not in b.addressed:
+            try:
+                b.address(n)
+            except Unsupported as e:
+                b.note(n, "skipped", str(e))
+    missing = wanted - b.addressed
+    if missing:
+        raise ValueError("addresses name unknown functions: " + ", ".join(sorted(missing)))
+
+    seen = set()
+
+    def visit(n):
+        if n.kind == CK.MACRO_DEFINITION:
+            if macros[n.spelling] is not n:
+                b.note(n, "duplicate", "redefined later; the final definition is used")
+                return
+            problem = shape(n)
+            if problem == "empty definition":
+                b.note(n, "ignored", "empty definition: include guard, feature switch or attribute")
+                return
+            if problem:
+                raise Unsupported(problem)
+            result = values[n.spelling]
+            if isinstance(result, Unsupported):
+                raise result
+            g = b.name(n.spelling)
+            rec = b.record(result.record) if result.record else ""
+            b.claim(g, n.spelling)
+            b.goose.append(result.decl.format(g=g, rec=rec))
+            if result.integer is not None:
+                b.native_checks.append((g, constant_check(n.spelling, result.integer)))
+            b.note(n, "mapped", result.reason)
+            return
+        key = (n.kind, n.get_usr() or n.spelling)
+        if key in seen:
+            b.note(n, "duplicate", "previous declaration or definition covers this name")
+            return
+        if (
+            n.kind in (CK.STRUCT_DECL, CK.UNION_DECL)
+            and not n.is_definition()
+            and n.get_definition()
+        ):
+            b.note(n, "forward", "definition available")
+            return
+        seen.add(key)
+        if n.kind == CK.ENUM_DECL and n.is_anonymous():
+            b.note(n, "mapped", "anonymous enum; constants reported individually")
+            return
+        if n.kind == CK.FUNCTION_DECL:
+            b.function(n)
+            return
+        if n.kind == CK.VAR_DECL:
+            raise Unsupported("global variable; read or write it through a wrapper")
+        if n.kind in (CK.STRUCT_DECL, CK.UNION_DECL):
+            if n.is_definition() and n.spelling not in cfg.get("opaque", []):
+                b.record(n)
+                return
+            g = b.name(n.spelling)
+            out = f"type {g} = u64;"
+            reason = "opaque address token"
+        elif n.kind == CK.TYPEDEF_DECL:
+            g = b.name(n.spelling)
+            if is_va_list(n.underlying_typedef_type):
+                raise Unsupported("va_list type; configure a fixed wrapper")
+            t = n.underlying_typedef_type.get_canonical()
+            decl = t.get_declaration()
+            if t.kind == TK.RECORD and (
+                not decl.get_definition() or decl.spelling in cfg.get("opaque", [])
+            ):
+                val = "u64"
+            elif t.kind == TK.RECORD and decl.spelling in ("", n.spelling):
+                # typedef struct { ... } Name;
+                b.record(decl)
+                b.note(n, "mapped", "names the record")
+                return
+            elif t.kind in FUNCTION_KINDS:
+                raise Unsupported("function type; pointers to it are address tokens")
+            else:
+                val = b.field_type(t)
+            if g == val or (
+                g in b.claims and t.kind in (TK.RECORD, TK.ENUM) and decl.spelling == n.spelling
+            ):
+                b.note(n, "mapped", "same name as record")
+                return
+            out = f"type {g} = {val};"
+            reason = "canonical ABI type" if t.kind != TK.POINTER else "pointer as address bits"
+        elif n.kind == CK.ENUM_DECL:
+            g = b.name(n.spelling)
+            out = f"type {g} = {scalar(n.enum_type)};"
+            reason = "enum underlying type"
+        elif n.kind == CK.ENUM_CONSTANT_DECL:
+            g = b.name(n.spelling)
+            out = f"let {g}: {scalar(n.semantic_parent.enum_type)} = {n.enum_value};"
+            reason = "compiler-evaluated enum value"
+        else:
+            raise Unsupported("unsupported C declaration: " + n.kind.name)
+        b.claim(g, n.get_usr() or n.spelling)
+        b.goose.append(out)
+        if n.kind == CK.ENUM_CONSTANT_DECL and n.spelling not in b.macros:
+            b.native_checks.append((g, constant_check(n.spelling, n.enum_value)))
+        b.note(n, "mapped", reason)
+
+    for top in nodes:
+        group = [top]
+        if top.kind == CK.ENUM_DECL:
+            group.extend(top.get_children())
+        for n in group:
+            if (
+                n.kind == CK.FUNCTION_DECL
+                and n.spelling in b.addressed
+                and not selected(n.spelling)
+            ):
+                continue
+            if not selected(n.spelling):
+                b.note(n, "filtered", "allow/block configuration")
+                continue
+            try:
+                visit(n)
+            except Unsupported as e:
+                b.note(n, "skipped", str(e))
+
+    for top in tops:
+        if top.kind == CK.MACRO_DEFINITION:
+            continue
+        for n in file_scope(top):
+            if n.get_usr() and n.get_usr() not in b.noted:
+                b.note(n, "skipped", "internal: declaration not visited; please report")
+    return included(tu)
