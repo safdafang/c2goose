@@ -15,6 +15,20 @@ def relative(path, output):
         return Path(path).resolve().as_posix()
 
 
+def assemble(chunks):
+    text, owners, line = [], {}, 1
+    for owner, part in chunks:
+        if not part:
+            continue
+        part += "\n"
+        lines = part.count("\n")
+        if owner is not None:
+            owners.update((line + k, owner) for k in range(lines))
+        line += lines
+        text.append(part)
+    return "".join(text), owners
+
+
 def write_package(pkg, output, files, include_dirs, flags, build, banner, helper, b):
     name = b.ns
 
