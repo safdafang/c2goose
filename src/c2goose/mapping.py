@@ -25,6 +25,7 @@ RESERVED = {
 
 FUNCTION_KINDS = (TK.FUNCTIONPROTO, TK.FUNCTIONNOPROTO)
 BYTE_KINDS = (TK.CHAR_S, TK.CHAR_U, TK.UCHAR, TK.SCHAR)
+POINTER_MODES = ("token", "bytes", "ref", "in", "out", "inout")
 def ident(s):
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", s):
         raise Unsupported(f"no portable identifier for {s!r}")
@@ -64,6 +65,19 @@ def unqualified(spelling):
     if spelling.endswith(" const"):
         return spelling[:-6]
     return spelling
+
+
+def pointer(t):
+    for _ in range(64):
+        if t.kind == TK.POINTER:
+            return t
+        if t.kind == TK.ELABORATED:
+            t = t.get_named_type()
+        elif t.kind == TK.TYPEDEF:
+            t = t.get_declaration().underlying_typedef_type
+        else:
+            break
+    return t.get_canonical()
 
 
 class CPath:
@@ -116,6 +130,9 @@ class Bindings:
     def name(self, s):
         return ident(self.cfg.get("rename", {}).get(s, s))
 
+    def mangled(self, g):
+        return f"struct {self.ns}_{g}_g{len(self.ns)}"
+
     def note(self, n, status, reason):
         if n.get_usr():
             self.noted.add(n.get_usr())
@@ -140,6 +157,29 @@ class Bindings:
         if g in self.claims and self.claims[g] != key:
             raise Unsupported(f"Goose name {g} already declared")
         self.claims[g] = key
+
+    def shim(self, g, key, ret, params, body, members=(), entry=()):
+        """ret: (goose type, c type); params: [(goose name, goose type, c type)]"""
+        gret, cret = ret
+        self.claim(g, key)
+        # same scheme as goose: a_b::c vs a::b_c
+        base = f"c2g_{self.ns}_{g}_g{len(self.ns)}"
+        inline = f"c2gi_{self.ns}_{g}_g{len(self.ns)}"
+        cparams = ", ".join(f"{c} c2g_a{i}" for i, (_, _, c) in enumerate(params)) or "void"
+        native = f"static inline {cret} {inline}({cparams}) {{\n    " + "\n    ".join(body) + "\n}"
+        self.native.append((g, self.protect(native, members)))
+        argv = ", ".join(f"c2g_a{i}" for i in range(len(params)))
+        self.forward.append(
+            (
+                g,
+                f"{cret} {base}({cparams}) {{ "
+                + "".join(s + " " for s in entry)
+                + ("return " if cret != "void" else "")
+                + f"{inline}({argv}); }}",
+            )
+        )
+        gparams = ", ".join(f"{n}: {t}" for n, t, _ in params)
+        self.goose.append(f'extern fn {g}({gparams}){" -> " + gret if gret else ""} = "{base}";')
 
     def field_type(self, t, where=None, gname=None):
         if is_va_list(t):
@@ -325,3 +365,151 @@ class Bindings:
         self.note(n, "mapped", "; ".join(["target layout"] + notes))
         return g
 
+    def function(self, n):
+        if n.type.kind != TK.FUNCTIONPROTO or n.type.is_function_variadic():
+            raise Unsupported("unspecified or variadic parameters; configure a fixed wrapper")
+        if n.storage_class.name == "STATIC" and not n.is_definition():
+            raise Unsupported("static declaration has no definition")
+        for child in n.get_children():
+            if child.kind.is_attribute() and child.kind.name not in FUNCTION_ATTRS:
+                raise Unsupported("function attribute " + child.kind.name)
+        g = self.name(n.spelling)
+        params = list(n.get_arguments())
+        modes = self.cfg.get("params", {}).get(n.spelling, {})
+        known = {p.spelling for p in params} | {f"arg{i}" for i in range(len(params))}
+        if set(modes) - known:
+            raise Unsupported("override names unknown parameter")
+        if set(modes.values()) - set(POINTER_MODES):
+            raise Unsupported("unknown parameter mode")
+
+        used = {"result_out"}
+        shim_params, args, before, after, details, entry = [], [], [], [], [], []
+        for i, p in enumerate(params):
+            pname = ident(p.spelling) if p.spelling else f"arg{i}"
+            while pname in used:
+                pname += "_"
+            used.add(pname)
+            a = f"c2g_a{i}"
+            t = p.type.get_canonical()
+            mode = modes.get(f"arg{i}") or modes.get(p.spelling)
+            if is_va_list(p.type):
+                raise Unsupported("va_list parameter; configure a fixed wrapper")
+            # int fd[2] decays to int *
+            array = t.kind in ARRAY_KINDS
+            if mode and t.kind != TK.POINTER and not array:
+                raise Unsupported("parameter override requires a pointer")
+            if array and mode in ("in", "out", "inout"):
+                raise Unsupported(
+                    f"{mode} copies a single element; an array parameter takes token, bytes or ref"
+                )
+
+            def add(gt, ct, pname=pname):
+                shim_params.append((pname, gt, ct))
+
+            if t.kind == TK.RECORD:
+                cname = nameable(t)
+                if cname is None:
+                    raise Unsupported("by-value record without a C name")
+                rec = self.record(t.get_declaration())
+                add(f"const {rec}&", f"const {self.mangled(rec)} *")
+                before += [f"{cname} c2g_v{i};", f"memcpy(&c2g_v{i}, {a}, sizeof(c2g_v{i}));"]
+                args.append(f"c2g_v{i}")
+                continue
+            if t.kind != TK.POINTER and not array:
+                gt = scalar(t)
+                add(gt, ctype(gt))
+                args.append(a)
+                continue
+
+            pt = (t.element_type if array else t.get_pointee()).get_canonical()
+            readonly_elements = pt.is_const_qualified() or (array and t.is_const_qualified())
+            const = "const " if readonly_elements else ""
+            if pt.kind in FUNCTION_KINDS:
+                if mode not in (None, "token"):
+                    raise Unsupported("a callback parameter is an address token")
+                spelling = nameable(t) or nameable(p.type)
+                if spelling is None:
+                    raise Unsupported("unnamed callback type")
+                add("u64", "uint64_t")
+                args.append(f"({spelling})(uintptr_t){a}")
+                details.append(f"callback {pname} as address token")
+                continue
+            if mode is None:
+                mode = "bytes" if pt.kind in BYTE_KINDS else "token"
+            elif mode != "token":
+                details.append(f"{pname} as {mode}")
+            if mode == "bytes":
+                if pt.kind != TK.VOID and pt.get_size() != 1:
+                    raise Unsupported("bytes mode requires byte or void elements")
+                add(const + "u8&", const + "uint8_t *")
+                args.append(f"({const}void *){a}")
+            elif mode == "token":
+                add("u64", "uint64_t")
+                args.append(f"({const}void *)(uintptr_t){a}")
+            else:
+                if const and mode not in ("in", "ref"):
+                    raise Unsupported(f"{mode} parameter points to const storage")
+                readonly = mode == "in" or (mode == "ref" and bool(const))
+                q = "const " if readonly else ""
+                if pt.kind == TK.RECORD:
+                    rec = self.record(pt.get_declaration())
+                    add(f"{q}{rec}&", f"{q}{self.mangled(rec)} *")
+                elif pt.kind == TK.POINTER:
+                    if pt.get_size() != 8:
+                        raise Unsupported("pointer slots require a 64-bit target")
+                    add(f"{q}u64&", f"{q}uint64_t *")
+                else:
+                    gt = scalar(pt)
+                    add(f"{q}{gt}&", f"{q}{ctype(gt)} *")
+                if mode == "ref":
+                    # goose storage is packed; >8 aligned types may hit aligned SIMD moves
+                    align = pt.get_align()
+                    if align > 8:
+                        entry.append(
+                            f'c2g_check_aligned(c2g_a{i}, {align}, "{n.spelling}", "{pname}");'
+                        )
+                        details.append(
+                            f"warning: {pname} needs {align}-byte alignment, which Goose "
+                            "storage does not guarantee; checked on each call"
+                        )
+                    args.append(f"({const}void *){a}")
+                    continue
+                local = unqualified(pointer(p.type).get_pointee().spelling)
+                if nameable(pt) is None or "(" in local or "[" in local:
+                    raise Unsupported("copied parameter without a C type name")
+                v = f"c2g_v{i}"
+                before.append(f"{local} {v};")
+                if mode == "out":
+                    before.append(f"memset(&{v}, 0, sizeof({v}));")
+                else:
+                    before.append(f"memcpy(&{v}, {a}, sizeof({v}));")
+                args.append(f"(void *)&{v}")
+                if mode != "in":
+                    after.append(f"memcpy({a}, &{v}, sizeof({v}));")
+
+        ret = n.result_type.get_canonical()
+        # (name)(...) skips function-like macros
+        call = f"({n.spelling})({', '.join(args)})"
+        cret, gret = "void", ""
+        if ret.kind == TK.RECORD:
+            cname = nameable(ret)
+            if cname is None:
+                raise Unsupported("by-value record result without a C name")
+            rec = self.record(ret.get_declaration())
+            shim_params.append(("result_out", f"{rec}&", f"{self.mangled(rec)} *"))
+            out = f"c2g_a{len(shim_params) - 1}"
+            before += [f"{cname} c2g_r = {call};", f"memcpy({out}, &c2g_r, sizeof(c2g_r));"]
+        elif ret.kind == TK.VOID:
+            before.append(call + ";")
+        else:
+            address = ret.kind == TK.POINTER
+            gret = "u64" if address else scalar(ret)
+            cret = ctype(gret)
+            before.append(f"{cret} c2g_r = {'(uintptr_t)' if address else ''}{call};")
+            after.append("return c2g_r;")
+            if address:
+                details.append("returns an address token")
+        if ret.kind == TK.RECORD or any(p.type.get_canonical().kind == TK.RECORD for p in params):
+            details.append("by-value record copied through a reference")
+        self.shim(g, n.get_usr(), (gret, cret), shim_params, before + after, entry=entry)
+        self.note(n, "shimmed", "; ".join(["typed native call"] + details))
