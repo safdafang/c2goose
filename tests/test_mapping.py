@@ -1,0 +1,249 @@
+"""Mapping regression tests. Run with: python -m unittest discover -s tests -v"""
+
+import json
+import os
+import platform
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+from clang.cindex import Index
+
+from c2goose import cli, frontend
+from c2goose.frontend import PRELUDE, parse, sdk_args, system_args
+from c2goose.install import output_lock
+from c2goose.macros import goose_float, goose_string
+from c2goose.mapping import scalar
+
+HEADER = r"""
+#ifndef FIXTURE_API_H
+#define FIXTURE_API_H
+#include <stdint.h>
+#include <stddef.h>
+#include <stdarg.h>
+#define COUNT 17UL
+#define BASE 10
+#define SHIFTED (BASE | (1 << 8))
+#define NEGATIVE (-5)
+#define RATIO 1.25f
+#define PRODUCT (RATIO * 2)
+#define HALF .5f
+#define WHOLE 2.
+#define LABEL "sample"
+#define ESCAPED "tab\there"
+#define BRACED "{x}"
+#define TIMES2(x) ((x)*2)
+#define REMOVED 42
+#undef REMOVED
+#define STORAGE extern
+#define OPEN_STRUCT struct {
+#define AFTER_STRUCT 8
+#define TERNARY 1 ?
+#define AFTER_TERNARY 10
+#define HALF_OPEN (1
+#define CLOSED HALF_OPEN)
+#define CROSSED 1) + (2
+#define WHITE_ARGS 255, 255, 128
+#define COMMA_EXPR (1, 2)
+#define NESTED_LIST WHITE_ARGS
+#define STRING_LIST "a", "b"
+#define ORIGINS ((Pair){ 'o', -1, 'k' }, (Pair){ 'p', 0, 'q' })
+#define UNEVALUATED sizeof((1, 2))
+#ifndef TUNABLE
+#define TUNABLE 3
+#endif
+typedef uint16_t Word;
+typedef Word Word2;
+typedef struct Handle Handle;
+typedef struct Pair { char first; int32_t next; char tail; } Pair;
+typedef struct Nested { Pair p; Word slots[4]; } Nested;
+#define ORIGIN ((Pair){ 'o', -1, 'k' })
+typedef void (*Notify)(int);
+#define TRANSIENT ((Notify)-1)
+typedef struct Stored { Notify cb; const void *address; } Stored;
+typedef struct { int a; float b; } Anon;
+typedef union Either { float x; int y; } Either;
+struct Bits { unsigned flag:2; unsigned :0; unsigned wide:7; int after; };
+struct Flex { int n; char bytes[]; };
+struct WithAnon {
+    struct { int value; } named;
+    struct { int x; };
+    union { float f; int i; };
+};
+struct Counter { int n; };
+struct Deep {
+    int id;
+    struct { unsigned lo:4, hi:4; union { float f; int i; } u; } inner;
+    struct { short a; unsigned flag:1; } cells[2];
+};
+static inline int deep_sum(const struct Deep *d) {
+    return d->id + d->inner.lo + d->inner.hi + d->inner.u.i + d->cells[1].flag + d->cells[1].a;
+}
+struct Token {
+    enum { TOK_INT = 1, TOK_STR = 2 } type;
+    enum TokFlags { TF_NONE = 0, TF_HEX = 16 } flags;
+    struct Span { int start, len; } *span;
+    struct { enum { TOK_DEEP = 3 } d; } inner;
+    struct Later *later;
+};
+static inline int span_len(struct Span *s) { return s->len; }
+typedef va_list my_va_list;
+typedef my_va_list my_va_list2;
+struct HoldsVa { int n; va_list ap; };
+static inline int after_va(int x) { return x; }
+#include <float.h>
+#define BIGGEST_F FLT_MAX
+#define LOWEST_F (-FLT_MAX)
+/* A member named like a macro, as glibc's struct sigaction and sa_handler. */
+struct Sig { union { void (*handler)(int); int flags; } impl; };
+#define handler impl.handler
+static inline int sig_set(const struct Sig *s) { return s->handler != 0; }
+static inline int twin(int x) { return x + 1; }
+static inline int twin_inline(int x) { return x + 2; }
+typedef void *(*my_malloc_func)(size_t size);
+static inline void get_memory_functions(my_malloc_func *malloc_func) { *malloc_func = 0; }
+struct CB { const unsigned flag : 1; unsigned other : 3; int n; };
+union CU { const int ro; float f; };
+#define a0 4
+#define a1 5
+#define v0 6
+#if defined(__clang__)
+int gone(int x) __attribute__((unavailable("removed")));
+#endif
+typedef struct Vec4 { _Alignas(16) float v[4]; } Vec4;
+static inline float vec_first(const Vec4 *p) { return p->v[0]; }
+enum Values { NEG = -9, POS = 24 };
+enum Huge { BIG = 0xffffffffU };
+static inline Pair bump(Pair p) { p.next++; return p; }
+static inline _Bool yes(_Bool value) { return value; }
+static inline size_t length(const char *p) { return p[0] != 0; }
+static inline void count_up(struct Counter *c) { c->n += 1; }
+static inline int same(const struct Counter *a, const struct Counter *b) { return a == b; }
+extern void opaque_call(Handle *h, void **result);
+extern void callback_call(Notify value);
+static inline int invoke(int (*cb)(int, void *), void *ctx) { return cb(4, ctx); }
+extern int many(int n, ...);
+static int missing(void);
+extern int ignored;
+#define NOT_CONST (ignored + 1)
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall foreign(int value);
+#else
+__attribute__((visibility("default"))) int foreign(int value);
+#endif
+/* Values of the probe, not of the header. */
+#define HERE __FILE__
+#define LINE_NO __LINE__
+#define BUILT __DATE__
+#define UNIQUE __COUNTER__
+#define BUILT_LATER BUILT
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define LINE_TEXT STR(__LINE__)
+/* Array parameters are pointers to their element. */
+static inline int make_pipe(int fd[2]) { fd[0] = 3; fd[1] = 4; return 0; }
+static inline int count_args(int argc, char *argv[]) { (void)argv; return argc; }
+static inline int first_char(const char *names[]) { return names[0][0]; }
+static inline int fill(char buf[8]) { buf[0] = 'h'; buf[1] = 'i'; return 2; }
+static inline int copy_pair(int pair[2]) { return pair[0]; }
+typedef float vec4f[4];
+static inline float vec4f_first(const vec4f v) { return v[0]; }
+/* An asm label renames the symbol a call reaches, as macOS __DARWIN_ALIAS does. */
+#ifdef _MSC_VER
+static inline int a_asm(int x) { return 7 * x; }
+#define C2G_ATTR(x)
+#else
+int a_asm(int x) __asm__(STR(__USER_LABEL_PREFIX__) "c2g_test_a_asm_real");
+int c2g_test_a_asm_real(int x) { return 7 * x; }
+#define C2G_ATTR(x) __attribute__(x)
+#endif
+C2G_ATTR((annotate("api"))) static inline int annotated(int x) { return x; }
+C2G_ATTR((aligned(16))) static inline int aligned_fn(int x) { return x; }
+/* Members named like the blobs c2goose generates, after them. */
+struct Flags { unsigned a:1, b:1; unsigned bits; };
+struct Flags2 { union { int i; float f; }; int anon; };
+static inline unsigned flags_bits(const struct Flags *f) { return f->bits; }
+#define PAIR_DESIGNATED ((Pair){ .first = 'r', .next = 1, .tail = 'd' })
+#endif
+"""
+
+
+def generate(header, name, dest, cfg, verify=False):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    config = dest.parent / (name + ".json")
+    config.write_text(json.dumps(cfg))
+    cmd = [sys.executable, "-m", "c2goose", str(header), "--name", name]
+    cmd += ["-o", str(dest), "--config", str(config)] + (["--verify"] if verify else [])
+    subprocess.run(cmd, check=True)
+    return cmd
+
+
+def goose(*args):
+    subprocess.run(["goose", *map(str, args)], check=True)
+
+
+class MappingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = TemporaryDirectory()
+        cls.root = Path(cls.temp.name)
+        cls.header = cls.root / "fixture.h"
+        cls.header.write_text(HEADER)
+        cls.pkg = cls.root / "bind"
+        cls.cfg = {
+            "rename": {"length": "byte_length"},
+            "params": {
+                "opaque_call": {"result": "out"},
+                "count_up": {"c": "ref"},
+                "same": {"a": "ref", "b": "ref"},
+                "deep_sum": {"d": "ref"},
+                "get_memory_functions": {"malloc_func": "out"},
+                "sig_set": {"s": "ref"},
+                "vec_first": {"p": "ref"},
+                "make_pipe": {"fd": "ref"},
+                "copy_pair": {"pair": "out"},
+            },
+            "wrappers": [
+                {"signature": "int twice(int v)", "body": "return TIMES2(v);"},
+                {"signature": "int triple(int v, void *ctx)", "body": "(void)ctx; return 3 * v;"},
+            ],
+            "addresses": ["triple"],
+        }
+        cls.cmd = generate(cls.header, "bind", cls.pkg, cls.cfg, verify=True)
+        cls.code = re.sub(r"\s+", "", (cls.pkg / "bind.goose").read_text())
+        cls.report = json.loads((cls.pkg / "report.json").read_text())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def status(self, name):
+        return [r for r in self.report if r["name"] == name]
+
+    def test_records_and_scalars(self):
+        for expected in [
+            "typeWord2=u16;",
+            "typeHandle=u64;",
+            "pad3,next:i32",
+            "tail:i8,pad3",
+            "slots:u16[4]",
+            "cb:u64",
+            "structAnon{a:i32,b:f32,}",
+            "letNEG:i32=-9;",
+            "fnbyte_length(p:constu8&)",
+            "fnyes(value:bool)->bool",
+            "fnopaque_call(h:u64,result:u64&)",
+            "fnbump(p:constPair&,result_out:Pair&)",
+            "fntwice(",
+            "fnforeign(",
+        ]:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.code)
+        self.assertRegex(self.code, r"letBIG:(?:u32=4294967295|i32=-1);")
+
