@@ -18,6 +18,14 @@ from .mapping import FUNCTION_KINDS, Unsupported, is_va_list, nameable, scalar
 
 INPUT_NAME = "c2goose_input.c"
 
+def c_integer(value):
+    return f"{value}ULL" if value >= 0 else f"({value + 1}LL - 1)"
+
+
+def constant_check(name, value):
+    return f'_Static_assert(({name}) == {c_integer(value)}, "constant {name} changed");'
+
+
 NOT_DECLARATIONS = {CK.MACRO_INSTANTIATION, CK.INCLUSION_DIRECTIVE}
 RECORD_KINDS = (CK.STRUCT_DECL, CK.UNION_DECL)
 TAG_KINDS = (CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL)

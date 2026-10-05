@@ -247,3 +247,26 @@ class MappingTests(unittest.TestCase):
                 self.assertIn(expected, self.code)
         self.assertRegex(self.code, r"letBIG:(?:u32=4294967295|i32=-1);")
 
+    def test_layout_oracle_detects_corruption(self):
+        probe = self.root / "layout.goose"
+        probe.write_text(
+            'import bind from "./bind";\n'
+            "extern fn probe(p: bind::Nested&, s: bind::Stored&);\n"
+            "export fn anchor() {}\n"
+            "fn main() {}\n"
+        )
+        header = self.root / "layout.h"
+        goose("-o", self.root / "layout.c", "--header", header, probe)
+        text = header.read_text(encoding="utf-8")
+        old = "int32_t next_g;"
+        self.assertIn(old, text)
+        header.write_text(text.replace(old, "int64_t next_g;", 1), encoding="utf-8")
+        source = PRELUDE + '#include "layout.h"\n#include "layout_check.c"\n'
+        with self.assertRaisesRegex(ValueError, "Pair layout"):
+            parse(
+                Index.create(),
+                self.root / "layout_tu.c",
+                ["-I" + str(self.pkg), *system_args()],
+                source,
+            )
+
