@@ -247,6 +247,27 @@ class MappingTests(unittest.TestCase):
                 self.assertIn(expected, self.code)
         self.assertRegex(self.code, r"letBIG:(?:u32=4294967295|i32=-1);")
 
+    def test_macro_constants(self):
+        self.assertRegex(self.code, r"letCOUNT:u(32|64)=17;")
+        for expected in [
+            "letSHIFTED:i32=266;",
+            "letNEGATIVE:i32=-5;",
+            "letRATIO:f32=1.25;",
+            "letPRODUCT:f32=2.5;",
+            "letHALF:f32=0.5;",
+            "letWHOLE:f64=2.0;",
+            'letLABEL="sample";',
+            'letESCAPED="tab\\there";',
+            "letTRANSIENT:u64=18446744073709551615;",
+            'letBRACED="{x}";',
+            "letORIGIN=Pair{first:111,next:-1,tail:107",
+        ]:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.code)
+        self.assertEqual(self.status("FIXTURE_API_H")[0]["status"], "ignored")
+        self.assertIn("not a constant", self.status("NOT_CONST")[0]["reason"])
+        self.assertIn("expression", self.status("STORAGE")[0]["reason"])
+
     def test_layout_oracle_detects_corruption(self):
         probe = self.root / "layout.goose"
         probe.write_text(
