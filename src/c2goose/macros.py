@@ -22,6 +22,22 @@ LIMITS = {
     "u64": (0, 1 << 64),
 }
 BYTE_KINDS = (TK.CHAR_S, TK.CHAR_U, TK.SCHAR, TK.UCHAR)
+OPENERS = {"(", "[", "{"}
+CLOSERS = {")": "(", "]": "[", "}": "{"}
+
+
+def misnested(n, definitions):
+    stack, broken = [], False
+    for t in list(n.get_tokens())[1:]:
+        if t.kind.name == "IDENTIFIER" and t.spelling in definitions:
+            return False
+        if t.spelling in OPENERS:
+            stack.append(t.spelling)
+        elif t.spelling in CLOSERS and (not stack or stack.pop() != CLOSERS[t.spelling]):
+            broken = True  # keep scanning: a macro name later still clears it
+    return broken or bool(stack)
+
+
 class Constant(NamedTuple):
     decl: str
     reason: str
@@ -81,6 +97,64 @@ def goose_float(value, width):
     if "." not in mantissa:
         mantissa += ".0"
     return mantissa + ("e" + exponent.lstrip("+") if exponent else "")
+
+
+def _probe(index, parse_errors, unit, args, prefix, lines, suffix):
+    """Returns ([(tu, names)], kept, rejected). Bisects when errors can't be attributed."""
+    prefix_errors = parse_errors(index, unit, args, prefix)[1]
+    if prefix_errors:
+        raise ValueError("\n".join(str(d) for d in prefix_errors[:12]))
+    strict = args + ["-Werror=date-time"]
+    if parse_errors(index, unit, strict, prefix)[1]:
+        strict = args
+
+    def attempt(subset):
+        source = prefix
+        owner = {}
+        for name in subset:
+            first = source.count("\n") + 1
+            for k in range(3):
+                owner[first + k] = name
+            source += f"#ifdef {name}\n{lines[name][1]}\n#endif\n"
+        tu, errors = parse_errors(index, unit, strict + ["-ferror-limit=0"], source)
+        if not errors:
+            return tu, set(), False
+        bad, unattributed = set(), False
+        for d in errors:
+            loc = d.location
+            if loc.file and loc.file.name == str(unit) and loc.line in owner:
+                bad.add(owner[loc.line])
+            else:
+                unattributed = True
+        # swallowed by a broken neighbour, no error of its own
+        top = {c.spelling for c in tu.cursor.get_children()}
+        bad.update(n for n in subset if lines[n][0] + suffix not in top)
+        return tu, bad, unattributed
+
+    groups, kept, rejected = [], [], []
+    work = [list(lines)]
+    while work:
+        subset = work.pop()
+        suspects = []
+        while subset:
+            tu, bad, unattributed = attempt(subset)
+            if not bad and not unattributed:
+                groups.append((tu, subset))
+                kept.extend(subset)
+                break
+            if len(subset) == 1:
+                rejected.extend(subset)
+                break
+            if bad and len(bad) < len(subset):
+                suspects.extend(n for n in subset if n in bad)
+                subset = [n for n in subset if n not in bad]
+                continue
+            half = len(subset) // 2
+            work += [subset[half:], subset[:half]]
+            break
+        if suspects:
+            work.append(suspects)
+    return groups, kept, rejected
 
 
 def evaluate_macros(index, parse_errors, unit, args, prefix, candidates, definitions):

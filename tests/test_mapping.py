@@ -268,6 +268,20 @@ class MappingTests(unittest.TestCase):
         self.assertIn("not a constant", self.status("NOT_CONST")[0]["reason"])
         self.assertIn("expression", self.status("STORAGE")[0]["reason"])
 
+    def test_broken_macro_does_not_take_neighbours_down(self):
+        for name in ["OPEN_STRUCT", "TERNARY"]:
+            self.assertEqual(self.status(name)[0]["status"], "skipped")
+        self.assertIn("letAFTER_STRUCT:i32=8;", self.code)
+        self.assertIn("letAFTER_TERNARY:i32=10;", self.code)
+
+    def test_misnested_macros_skip_the_probe(self):
+        for name in ["OPEN_STRUCT", "HALF_OPEN", "CROSSED"]:
+            with self.subTest(name=name):
+                row = self.status(name)[0]
+                self.assertEqual(row["status"], "skipped")
+                self.assertIn("brackets do not nest", row["reason"])
+        self.assertIn("letCLOSED:i32=1;", self.code)
+
     def test_layout_oracle_detects_corruption(self):
         probe = self.root / "layout.goose"
         probe.write_text(
