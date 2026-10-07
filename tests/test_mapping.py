@@ -282,6 +282,11 @@ class MappingTests(unittest.TestCase):
                 self.assertIn("brackets do not nest", row["reason"])
         self.assertIn("letCLOSED:i32=1;", self.code)
 
+    def test_designated_record_constant_has_an_honest_reason(self):
+        (row,) = self.status("PAIR_DESIGNATED")
+        self.assertEqual(row["status"], "skipped")
+        self.assertIn("designated initializers are not supported", row["reason"])
+
     def test_layout_oracle_detects_corruption(self):
         probe = self.root / "layout.goose"
         probe.write_text(

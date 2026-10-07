@@ -99,6 +99,61 @@ def goose_float(value, width):
     return mantissa + ("e" + exponent.lstrip("+") if exponent else "")
 
 
+def record_fields(t):
+    decl = t.get_declaration()
+    if decl.kind != CK.STRUCT_DECL:
+        return Unsupported("union constant")
+    fields = list(t.get_fields())
+    for f in fields:
+        if not f.spelling or f.is_bitfield():
+            return Unsupported("record constant with unnamed or bit-field members")
+        try:
+            scalar(f.type)
+        except Unsupported:
+            return Unsupported("record constant with non-scalar members")
+    return fields
+
+
+def record_constant(t, cursor):
+    def init_list(c):
+        if c.kind == CK.INIT_LIST_EXPR:
+            return c
+        for child in c.get_children():
+            found = init_list(child)
+            if found:
+                return found
+        return None
+
+    fields = record_fields(t)
+    found = init_list(cursor) if cursor else None
+    values = list(found.get_children()) if found else []
+    if any(c.kind == CK.MEMBER_REF for v in values for c in v.get_children()):
+        return Unsupported("designated initializers are not supported; list every member in order")
+    if len(values) != len(fields):
+        return Unsupported("record constant needs one positional value per member")
+    parts = []
+    for f, v in zip(fields, values, strict=True):
+        folded = evaluate(v)
+        g = scalar(f.type)
+        if folded is None:
+            return Unsupported("record member is not a constant expression")
+        kind, value = folded
+        if g in ("f32", "f64"):
+            literal = goose_float(float(value), int(g[1:]))
+        elif g == "bool":
+            literal = "true" if value else "false"
+        elif kind == EVAL_INT and LIMITS[g][0] <= value < LIMITS[g][1]:
+            literal = str(value)
+        else:
+            return Unsupported(f"record member {f.spelling} does not fit {g}")
+        parts.append(f"{ident(f.spelling)}: {literal}")
+    return Constant(
+        "let {g} = {rec} {{ " + ", ".join(parts) + " }};",
+        "record constant",
+        t.get_declaration(),
+    )
+
+
 def _probe(index, parse_errors, unit, args, prefix, lines, suffix):
     """Returns ([(tu, names)], kept, rejected). Bisects when errors can't be attributed."""
     prefix_errors = parse_errors(index, unit, args, prefix)[1]
