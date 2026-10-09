@@ -282,6 +282,27 @@ class MappingTests(unittest.TestCase):
                 self.assertIn("brackets do not nest", row["reason"])
         self.assertIn("letCLOSED:i32=1;", self.code)
 
+    def test_unions_bitfields_and_anonymous_members(self):
+        for expected in [
+            "structEither{bytes:u8[4],}",
+            "fnEither_get_x(rec:constEither&)->f32",
+            "fnEither_set_y(rec:Either&,value:i32)",
+            "structBits{bits:u8[",
+            "fnBits_get_wide(rec:constBits&)->u32",
+            "structFlex{n:i32,}",
+            "structWithAnon_named{value:i32,}",
+            "named:WithAnon_named",
+            "x:i32",
+            "anon:u8[4]",
+            "fnWithAnon_get_f(rec:constWithAnon&)->f32",
+            "fnDeep_inner_get_hi(rec:constDeep_inner&)->u32",
+            "fnDeep_inner_u_set_i(rec:Deep_inner_u&,value:i32)",
+            "fnDeep_cells_get_flag(rec:constDeep_cells&)->u32",
+        ]:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.code)
+        self.assertIn("flexible member bytes omitted", self.status("Flex")[0]["reason"])
+
     def test_designated_record_constant_has_an_honest_reason(self):
         (row,) = self.status("PAIR_DESIGNATED")
         self.assertEqual(row["status"], "skipped")

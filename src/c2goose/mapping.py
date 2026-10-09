@@ -158,6 +158,15 @@ class Bindings:
             raise Unsupported(f"Goose name {g} already declared")
         self.claims[g] = key
 
+    def protect(self, code, members):
+        # e.g. glibc: #define sa_handler __sigaction_handler.sa_handler
+        hit = sorted(set(members) & self.macros)
+        if not hit:
+            return code
+        before = "".join(f'#pragma push_macro("{m}")\n#undef {m}\n' for m in hit)
+        after = "".join(f'\n#pragma pop_macro("{m}")' for m in reversed(hit))
+        return before + code + after
+
     def shim(self, g, key, ret, params, body, members=(), entry=()):
         """ret: (goose type, c type); params: [(goose name, goose type, c type)]"""
         gret, cret = ret
@@ -364,6 +373,72 @@ class Bindings:
             notes.append("pointer fields are raw address bits")
         self.note(n, "mapped", "; ".join(["target layout"] + notes))
         return g
+
+    def accessor(self, g, where, member, t, key):
+        readonly = t.is_const_qualified() or t.get_canonical().is_const_qualified()
+        t = t.get_canonical()
+        mangled = self.mangled(g)
+        members = [*re.findall(r"[A-Za-z_]\w*", where.path), member]
+        if where.path:
+            part = f"c2g_v.{where.path}"
+            at = f"(char *)&c2g_v + offsetof({where.root}, {where.path})"
+            path = f"{part}.{member}"
+        else:
+            part, at, path = "c2g_v", "&c2g_v", f"c2g_v.{member}"
+        load = [f"{where.root} c2g_v;", f"memcpy({at}, c2g_a0, sizeof({part}));"]
+        store = f"memcpy(c2g_a0, {at}, sizeof({part}));"
+        getter, setter = ident(f"{g}_get_{member}"), ident(f"{g}_set_{member}")
+        if t.kind == TK.RECORD:
+            rec = self.record(t.get_declaration())
+            rm = self.mangled(rec)
+            self.shim(
+                getter,
+                (key, member, "get"),
+                ("", "void"),
+                [("rec", f"const {g}&", f"const {mangled} *"), ("value", f"{rec}&", f"{rm} *")],
+                load + [f"memcpy(c2g_a1, &{path}, sizeof({path}));"],
+                members,
+            )
+            if not readonly:
+                self.shim(
+                    setter,
+                    (key, member, "set"),
+                    ("", "void"),
+                    [("rec", f"{g}&", f"{mangled} *"), ("value", f"const {rec}&", f"const {rm} *")],
+                    load + [f"memcpy(&{path}, c2g_a1, sizeof({path}));", store],
+                    members,
+                )
+            return readonly
+        if t.kind == TK.POINTER:
+            gt = "u64"
+            cast = "(void *)"
+            if t.get_pointee().get_canonical().kind in FUNCTION_KINDS:
+                if nameable(t) is None:
+                    raise Unsupported("unnamed function pointer type")
+                cast = f"({t.spelling})"
+            read, write = f"(uintptr_t){path}", f"{cast}(uintptr_t)c2g_a1"
+        else:
+            gt = scalar(t)
+            read, write = path, "c2g_a1"
+        ct = ctype(gt)
+        self.shim(
+            getter,
+            (key, member, "get"),
+            (gt, ct),
+            [("rec", f"const {g}&", f"const {mangled} *")],
+            load + [f"return ({ct}){read};"],
+            members,
+        )
+        if not readonly:
+            self.shim(
+                setter,
+                (key, member, "set"),
+                ("", "void"),
+                [("rec", f"{g}&", f"{mangled} *"), ("value", gt, ct)],
+                load + [f"{path} = {write};", store],
+                members,
+            )
+        return readonly
 
     def function(self, n):
         if n.type.kind != TK.FUNCTIONPROTO or n.type.is_function_variadic():
