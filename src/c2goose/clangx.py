@@ -54,3 +54,7 @@ def evaluate(cursor):
         lib.clang_EvalResult_dispose(result)
 
 
+def is_anonymous_record(cursor):
+    return bool(_lib().clang_Cursor_isAnonymousRecordDecl(cursor))
+
+

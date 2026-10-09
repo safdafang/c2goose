@@ -303,6 +303,11 @@ class MappingTests(unittest.TestCase):
                 self.assertIn(expected, self.code)
         self.assertIn("flexible member bytes omitted", self.status("Flex")[0]["reason"])
 
+    def test_member_names_win_over_blob_names(self):
+        self.assertIn("structFlags{bits_:u8[1],pad3,bits:u32,}", self.code)
+        self.assertIn("anon_:u8[4],anon:i32", self.code)
+        self.assertIn("fnflags_bits(f:u64)->u32", self.code)
+
     def test_designated_record_constant_has_an_honest_reason(self):
         (row,) = self.status("PAIR_DESIGNATED")
         self.assertEqual(row["status"], "skipped")
