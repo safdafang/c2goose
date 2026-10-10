@@ -268,6 +268,27 @@ class MappingTests(unittest.TestCase):
         self.assertIn("not a constant", self.status("NOT_CONST")[0]["reason"])
         self.assertIn("expression", self.status("STORAGE")[0]["reason"])
 
+    def test_output_does_not_depend_on_location(self):
+        header = (
+            "typedef struct { int a; } Anon;\n"
+            "struct Outer { struct { int x; } in; union { int i; float f; } u; };\n"
+            "enum { K1 = 1 };\n"
+            "struct Arr { struct { int a; } cells[2]; };\n"
+            "static inline int unnamed_arg(struct { int a; } *p) { return 0; }\n"
+        )
+        snapshots = []
+        for sub in ["one", "two (longer)/dir"]:
+            where = self.root / "where" / sub
+            where.mkdir(parents=True)
+            (where / "d.h").write_text(header)
+            cmd = [sys.executable, "-m", "c2goose", str(where / "d.h"), "--name", "det"]
+            subprocess.run(cmd + ["-o", str(where / "pkg")], check=True)
+            snapshots.append({p.name: p.read_bytes() for p in (where / "pkg").iterdir()})
+        self.assertEqual(snapshots[0], snapshots[1])
+        report = json.loads(snapshots[0]["report.json"])
+        self.assertTrue(any(r.get("anonymous") and r["name"] == "" for r in report))
+        self.assertNotIn(str(self.root.name), snapshots[0]["report.json"].decode())
+
     def test_broken_macro_does_not_take_neighbours_down(self):
         for name in ["OPEN_STRUCT", "TERNARY"]:
             self.assertEqual(self.status(name)[0]["status"], "skipped")
@@ -312,6 +333,13 @@ class MappingTests(unittest.TestCase):
         (row,) = self.status("PAIR_DESIGNATED")
         self.assertEqual(row["status"], "skipped")
         self.assertIn("designated initializers are not supported", row["reason"])
+
+    def test_every_declaration_visited(self):
+        self.assertFalse([r for r in self.report if r["reason"].startswith("internal:")])
+
+    def test_report_has_only_declarations(self):
+        kinds = {r["kind"] for r in self.report}
+        self.assertFalse(kinds & {"MACRO_INSTANTIATION", "INCLUSION_DIRECTIVE"})
 
     def test_layout_oracle_detects_corruption(self):
         probe = self.root / "layout.goose"

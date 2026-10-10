@@ -26,6 +26,10 @@ RESERVED = {
 FUNCTION_KINDS = (TK.FUNCTIONPROTO, TK.FUNCTIONNOPROTO)
 BYTE_KINDS = (TK.CHAR_S, TK.CHAR_U, TK.UCHAR, TK.SCHAR)
 POINTER_MODES = ("token", "bytes", "ref", "in", "out", "inout")
+# "struct (unnamed at /path/h.h:2:16)"
+UNNAMED = re.compile(r"\((?:unnamed|anonymous)\b.*? at .*?:\d+:\d+\)")
+
+
 def ident(s):
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", s):
         raise Unsupported(f"no portable identifier for {s!r}")
