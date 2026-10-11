@@ -337,6 +337,11 @@ class MappingTests(unittest.TestCase):
     def test_every_declaration_visited(self):
         self.assertFalse([r for r in self.report if r["reason"].startswith("internal:")])
 
+    def test_callbacks_are_address_tokens(self):
+        self.assertIn("fncallback_call(value:u64)", self.code)
+        self.assertIn("fninvoke(cb:u64,ctx:u64)->i32", self.code)
+        self.assertIn("fntriple_address()->u64", self.code)
+
     def test_report_has_only_declarations(self):
         kinds = {r["kind"] for r in self.report}
         self.assertFalse(kinds & {"MACRO_INSTANTIATION", "INCLUSION_DIRECTIVE"})

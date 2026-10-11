@@ -26,6 +26,10 @@ RESERVED = {
 FUNCTION_KINDS = (TK.FUNCTIONPROTO, TK.FUNCTIONNOPROTO)
 BYTE_KINDS = (TK.CHAR_S, TK.CHAR_U, TK.UCHAR, TK.SCHAR)
 POINTER_MODES = ("token", "bytes", "ref", "in", "out", "inout")
+FUNCTION_ATTRS = {
+    "DLLIMPORT_ATTR", "VISIBILITY_ATTR", "UNEXPOSED_ATTR", "WARN_UNUSED_RESULT_ATTR",
+    "PURE_ATTR", "CONST_ATTR", "ASM_LABEL_ATTR", "ANNOTATE_ATTR", "ALIGNED_ATTR",
+}  # fmt: skip
 # "struct (unnamed at /path/h.h:2:16)"
 UNNAMED = re.compile(r"\((?:unnamed|anonymous)\b.*? at .*?:\d+:\d+\)")
 
@@ -443,6 +447,18 @@ class Bindings:
                 members,
             )
         return readonly
+
+    def address(self, n):
+        g = self.name(n.spelling + "_address")
+        self.shim(
+            g,
+            ("address", n.get_usr()),
+            ("u64", "uint64_t"),
+            [],
+            [f"return (uint64_t)(uintptr_t)&{n.spelling};"],
+        )
+        self.addressed.add(n.spelling)
+        self.note(n, "shimmed", "address of a C function, for callback parameters")
 
     def function(self, n):
         if n.type.kind != TK.FUNCTIONPROTO or n.type.is_function_variadic():
