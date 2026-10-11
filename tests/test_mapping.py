@@ -334,6 +334,27 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(row["status"], "skipped")
         self.assertIn("designated initializers are not supported", row["reason"])
 
+    def test_ref_alignment_is_checked(self):
+        self.assertIn("warning: p needs 16-byte alignment", self.status("vec_first")[0]["reason"])
+        adapter = (self.pkg / "adapter.c").read_text()
+        self.assertIn('c2g_check_aligned(c2g_a0, 16, "vec_first", "p");', adapter)
+        self.assertNotIn('"count_up"', adapter)
+
+    def test_misaligned_ref_stops_with_a_message(self):
+        pkg = self.root / "aligned" / "bind"
+        cfg = dict(self.cfg, block=["opaque_call", "callback_call", "foreign"])
+        generate(self.header, "bind", pkg, cfg)
+        app = pkg.parent / "app.goose"
+        app.write_text(
+            'import bind from "./bind";\n'
+            "struct Holder { tag: u8, v: bind::Vec4 }\n"
+            "fn main() { var h = Holder { tag: 1, v: bind::Vec4 { .. } }; bind::vec_first(h.v); }\n"
+        )
+        run = subprocess.run(["goose", "run", str(app)], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("vec_first: p at", run.stderr)
+        self.assertIn("is not aligned to 16 bytes", run.stderr)
+
     def test_every_declaration_visited(self):
         self.assertFalse([r for r in self.report if r["reason"].startswith("internal:")])
 
