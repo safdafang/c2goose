@@ -390,3 +390,20 @@ class MappingTests(unittest.TestCase):
                 source,
             )
 
+    def test_output_can_change_package(self):
+        base = self.root / "swap"
+        base.mkdir()
+        header = base / "s.h"
+        header.write_text("static inline int s(void) { return 1; }\n")
+        out = base / "out"
+        for name in ["one", "two"]:
+            cmd = [sys.executable, "-m", "c2goose", str(header), "--name", name, "-o", str(out)]
+            subprocess.run(cmd, check=True)
+        self.assertTrue((out / "two.goose").is_file())
+        self.assertFalse((out / "one.goose").exists())
+        (out / "notes.txt").write_text("mine")
+        refused = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("c2goose did not generate", refused.stderr)
+        self.assertEqual((out / "notes.txt").read_text(), "mine")
+
