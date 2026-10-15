@@ -407,3 +407,14 @@ class MappingTests(unittest.TestCase):
         self.assertIn("c2goose did not generate", refused.stderr)
         self.assertEqual((out / "notes.txt").read_text(), "mine")
 
+    def test_lock_beside_output(self):
+        base = self.root / "lock"
+        base.mkdir()
+        with output_lock(base / "pkg"):
+            self.assertTrue((base / ".pkg.c2goose-lock").is_file())
+        if os.name != "nt":
+            (base / ".evil.c2goose-lock").symlink_to(base / "target")
+            with self.assertRaisesRegex(ValueError, "symbolic link"), output_lock(base / "evil"):
+                pass
+            self.assertFalse((base / "target").exists())
+

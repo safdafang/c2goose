@@ -7,6 +7,43 @@ from contextlib import contextmanager
 MANIFEST = ".c2goose-manifest"
 
 
+def lock_path(output):
+    return output.with_name("." + output.name + ".c2goose-lock")
+
+
+@contextmanager
+def output_lock(output):
+    # not in /tmp, other users could grab it
+    lock = lock_path(output)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(lock, flags, 0o600)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise ValueError(f"{lock} is a symbolic link; remove it") from None
+        raise
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            if os.fstat(fd).st_uid != os.getuid():
+                raise ValueError(f"{lock} belongs to another user; remove it")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
 def owned(directory):
     """Empty, or contains exactly what its manifest lists."""
     contents = {p.name for p in directory.iterdir()}
