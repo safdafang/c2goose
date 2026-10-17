@@ -18,6 +18,20 @@ from .mapping import FUNCTION_KINDS, Unsupported, is_va_list, nameable, scalar
 
 INPUT_NAME = "c2goose_input.c"
 
+# must match the prelude goose puts in front of its generated C
+GOOSE_PRELUDE = (
+    "#ifdef _WIN32\n"
+    "#ifndef _WIN32_WINNT\n"
+    "#define _WIN32_WINNT 0x0600\n"
+    "#elif _WIN32_WINNT < 0x0600\n"
+    '#error "Goose requires Windows Vista or later (_WIN32_WINNT >= 0x0600)"\n'
+    "#endif\n"
+    "#endif\n",
+    "#ifndef _CRT_SECURE_NO_WARNINGS\n#define _CRT_SECURE_NO_WARNINGS 1\n#endif\n",
+    "#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)\n#define _DEFAULT_SOURCE 1\n#endif\n",
+)
+PRELUDE = "".join(GOOSE_PRELUDE)
+
 def c_integer(value):
     return f"{value}ULL" if value >= 0 else f"({value + 1}LL - 1)"
 
