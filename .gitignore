@@ -3,3 +3,8 @@ __pycache__/
 .venv/
 build/
 dist/
+.cache/
+.ruff_cache/
+*.exe
+*.obj
+*.o
