@@ -32,6 +32,18 @@ GOOSE_PRELUDE = (
 )
 PRELUDE = "".join(GOOSE_PRELUDE)
 
+WINDOWS_TARGET = "_WIN32_WINNT=0x0A00"
+
+
+def is_windows(index, args):
+    tu = index.parse(
+        INPUT_NAME,
+        args=args,
+        unsaved_files=[(INPUT_NAME, "#ifdef _WIN32\nint c2goose_windows;\n#endif\n")],
+    )
+    return any(c.spelling == "c2goose_windows" for c in tu.cursor.get_children())
+
+
 def c_integer(value):
     return f"{value}ULL" if value >= 0 else f"({value + 1}LL - 1)"
 

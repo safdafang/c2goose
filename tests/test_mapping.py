@@ -334,6 +334,24 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(row["status"], "skipped")
         self.assertIn("designated initializers are not supported", row["reason"])
 
+    @unittest.skipUnless(os.name == "nt", "Windows SDK")
+    def test_windows_sdk_level_matches_everywhere(self):
+        where = self.root / "winnt"
+        where.mkdir()
+        (where / "win8.h").write_text(
+            "#include <windows.h>\n"
+            "#include <fileapi.h>\n"
+            "#if _WIN32_WINNT >= 0x0602\n"
+            "typedef struct Win8Only { CREATEFILE2_EXTENDED_PARAMETERS p; int n; } Win8Only;\n"
+            "#endif\n"
+        )
+        cmd = [sys.executable, "-m", "c2goose", str(where / "win8.h"), "--name", "win8"]
+        subprocess.run(cmd + ["-o", str(where / "pkg")], check=True)
+        self.assertIn(
+            "structWin8Only{", re.sub(r"\s+", "", (where / "pkg" / "win8.goose").read_text())
+        )
+        self.assertIn("_WIN32_WINNT=0x0A00", (where / "pkg" / "win8.build").read_text())
+
     def test_ref_alignment_is_checked(self):
         self.assertIn("warning: p needs 16-byte alignment", self.status("vec_first")[0]["reason"])
         adapter = (self.pkg / "adapter.c").read_text()
