@@ -408,6 +408,24 @@ class MappingTests(unittest.TestCase):
                 source,
             )
 
+    def test_adapter_rejects_another_target(self):
+        def errors(*extra):
+            args = ["-I" + str(self.root), *system_args(), *extra]
+            try:
+                parse(Index.create(), self.pkg / "adapter.c", args)
+            except ValueError as e:
+                return str(e)
+            return ""
+
+        self.assertEqual(errors(), "")
+        flipped = [errors("-fsigned-char"), errors("-funsigned-char")]
+        self.assertEqual(sum("char signedness" in e for e in flipped), 1, flipped)
+        self.assertIn("constant TUNABLE changed", errors("-DTUNABLE=4"))
+        self.assertIn('constant NEG changed"', (self.pkg / "adapter.h").read_text())
+        x86 = platform.machine().lower() in ("x86_64", "amd64")
+        other = "aarch64-linux-gnu" if x86 else "x86_64-linux-gnu"
+        self.assertIn("package generated for", errors("--target=" + other))
+
     def test_output_can_change_package(self):
         base = self.root / "swap"
         base.mkdir()
@@ -435,4 +453,15 @@ class MappingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symbolic link"), output_lock(base / "evil"):
                 pass
             self.assertFalse((base / "target").exists())
+
+    def test_target_widths(self):
+        for triple, width in [
+            ("x86_64-pc-windows-msvc", "i32"),
+            ("x86_64-unknown-linux-gnu", "i64"),
+            ("arm64-apple-darwin", "i64"),
+        ]:
+            tu = Index.create().parse(
+                "input.c", args=["--target=" + triple], unsaved_files=[("input.c", "long x;")]
+            )
+            self.assertEqual(scalar(next(tu.cursor.get_children()).type), width)
 

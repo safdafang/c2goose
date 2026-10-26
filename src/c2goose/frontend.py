@@ -44,12 +44,64 @@ def is_windows(index, args):
     return any(c.spelling == "c2goose_windows" for c in tu.cursor.get_children())
 
 
+ABI_SIZES = ["long", "void *", "wchar_t", "size_t"]
+ABI_SIGNEDNESS = ["char", "wchar_t"]
+PLATFORM = {
+    "x86_64": "defined(__x86_64__) || defined(_M_X64)",
+    "aarch64": "defined(__aarch64__) || defined(_M_ARM64)",
+    "i386": "defined(__i386__) || defined(_M_IX86)",
+    "arm": "defined(__arm__) || defined(_M_ARM)",
+    "riscv": "defined(__riscv)",
+    "powerpc64": "defined(__powerpc64__)",
+    "big_endian": "defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__",
+    "windows": "defined(_WIN32)",
+    "apple": "defined(__APPLE__)",
+    "linux": "defined(__linux__)",
+}
+ABI_PROBE = (
+    "#include <stddef.h>\n"
+    + "".join(f"typedef {t} c2goose_abi_{i};\n" for i, t in enumerate(ABI_SIZES))
+    + "".join(
+        f"typedef char c2goose_sign_{i}[(({t})-1 < 0) ? 1 : 2];\n"
+        for i, t in enumerate(ABI_SIGNEDNESS)
+    )
+    + "".join(f"#if {test}\ntypedef int c2goose_def_{k};\n#endif\n" for k, test in PLATFORM.items())
+)
+
+
 def c_integer(value):
     return f"{value}ULL" if value >= 0 else f"({value + 1}LL - 1)"
 
 
 def constant_check(name, value):
     return f'_Static_assert(({name}) == {c_integer(value)}, "constant {name} changed");'
+
+
+def abi_checks(nodes):
+    checks, facts = [], set()
+    for n in nodes:
+        kind, _, key = n.spelling.partition("_")[2].partition("_")
+        if n.kind != CK.TYPEDEF_DECL or not n.spelling.startswith("c2goose_"):
+            continue
+        if kind == "abi":
+            t = ABI_SIZES[int(key)]
+            checks.append(
+                f'_Static_assert(sizeof({t}) == {n.type.get_size()}, "target ABI changed: {t}");'
+            )
+        elif kind == "sign":
+            t = ABI_SIGNEDNESS[int(key)]
+            signed = int(n.type.get_size() == 1)
+            checks.append(
+                f'_Static_assert((({t})-1 < 0) == {signed}, "target ABI changed: {t} signedness");'
+            )
+        elif kind == "def":
+            facts.add(key)
+    wrong = " \\\n    || ".join(
+        ("!" if k in facts else "") + f"({test})" for k, test in PLATFORM.items()
+    )
+    described = " ".join(k for k in PLATFORM if k in facts) or "an unrecognized platform"
+    guard = f'#if {wrong}\n#error "target ABI changed: package generated for {described}"\n#endif'
+    return checks, guard
 
 
 NOT_DECLARATIONS = {CK.MACRO_INSTANTIATION, CK.INCLUSION_DIRECTIVE}
