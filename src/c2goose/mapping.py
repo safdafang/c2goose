@@ -89,6 +89,11 @@ def pointer(t):
     return t.get_canonical()
 
 
+def is_va_list(t):
+    s = t.spelling + " " + t.get_canonical().spelling
+    return "va_list" in s or "__va_list_tag" in s
+
+
 class CPath:
     def __init__(self, root, path=""):
         self.root = root

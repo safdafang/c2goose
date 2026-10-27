@@ -350,6 +350,14 @@ class MappingTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.status(name)[0]["status"], "mapped")
 
+    def test_va_list_is_reported(self):
+        for name in ["my_va_list", "my_va_list2", "HoldsVa"]:
+            with self.subTest(name=name):
+                row = self.status(name)[0]
+                self.assertEqual(row["status"], "skipped")
+                self.assertIn("va_list", row["reason"])
+        self.assertIn("fnafter_va(x:i32)->i32", self.code)
+
     @unittest.skipUnless(os.name == "nt", "Windows SDK")
     def test_windows_sdk_level_matches_everywhere(self):
         where = self.root / "winnt"
