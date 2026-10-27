@@ -334,6 +334,22 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(row["status"], "skipped")
         self.assertIn("designated initializers are not supported", row["reason"])
 
+    def test_tags_nested_in_records(self):
+        # enums are unsigned on sysv, int on msvc
+        for expected in [
+            r"letTOK_STR:[iu]32=2;",
+            r"letTF_HEX:[iu]32=16;",
+            r"letTOK_DEEP:[iu]32=3;",
+            r"typeTokFlags=[iu]32;",
+            r"structSpan\{start:i32,len:i32,\}",
+            r"fnspan_len\(s:u64\)",
+        ]:
+            with self.subTest(expected=expected):
+                self.assertRegex(self.code, expected)
+        for name in ["TokFlags", "Span", "TOK_INT", "TF_NONE", "TOK_DEEP"]:
+            with self.subTest(name=name):
+                self.assertEqual(self.status(name)[0]["status"], "mapped")
+
     @unittest.skipUnless(os.name == "nt", "Windows SDK")
     def test_windows_sdk_level_matches_everywhere(self):
         where = self.root / "winnt"

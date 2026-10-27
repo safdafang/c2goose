@@ -109,6 +109,26 @@ RECORD_KINDS = (CK.STRUCT_DECL, CK.UNION_DECL)
 TAG_KINDS = (CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL)
 
 
+def nested_tags(rec):
+    # C gives tags declared inside a struct file scope
+    for c in rec.get_children():
+        if c.kind == CK.ENUM_DECL:
+            yield c
+        elif c.kind in RECORD_KINDS:
+            yield from nested_tags(c)
+            if nameable(c.type) is not None:
+                yield c
+
+
+def file_scope(n):
+    if n.kind not in RECORD_KINDS or nameable(n.type) is not None:
+        yield n
+    if n.kind in TAG_KINDS:
+        for c in n.get_children():
+            if c.kind in TAG_KINDS or c.kind == CK.ENUM_CONSTANT_DECL:
+                yield from file_scope(c)
+
+
 def parse_errors(index, path, args, source=None, detailed=False):
     tu = index.parse(
         str(path),
