@@ -376,6 +376,10 @@ class MappingTests(unittest.TestCase):
         )
         self.assertIn("_WIN32_WINNT=0x0A00", (where / "pkg" / "win8.build").read_text())
 
+    def test_float_limits(self):
+        self.assertIn("letBIGGEST_F:f32=3.4028235e38;", self.code)
+        self.assertIn("letLOWEST_F:f32=-3.4028235e38;", self.code)
+
     def test_ref_alignment_is_checked(self):
         self.assertIn("warning: p needs 16-byte alignment", self.status("vec_first")[0]["reason"])
         adapter = (self.pkg / "adapter.c").read_text()
@@ -488,4 +492,15 @@ class MappingTests(unittest.TestCase):
                 "input.c", args=["--target=" + triple], unsaved_files=[("input.c", "long x;")]
             )
             self.assertEqual(scalar(next(tu.cursor.get_children()).type), width)
+
+    def test_literal_formatting(self):
+        self.assertEqual(goose_float(1.100000023841858, 32), "1.1")
+        self.assertEqual(goose_float(1e-5, 64), "1.0e-05")
+        self.assertEqual(goose_float(3.0, 64), "3.0")
+        for value in [3.4028234663852886e38, -3.4028234663852886e38, 1.1754943508222875e-38]:
+            with self.subTest(value=value):
+                text = goose_float(value, 32)
+                self.assertEqual(struct.pack("<f", float(text)), struct.pack("<f", value))
+        self.assertEqual(goose_float(1.401298464324817e-45, 32), "1.0e-45")
+        self.assertEqual(goose_string(b'a"b\\c\n\x01'), '"a\\"b\\\\c\\n\\x01"')
 
