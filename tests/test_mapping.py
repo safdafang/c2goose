@@ -268,6 +268,15 @@ class MappingTests(unittest.TestCase):
         self.assertIn("not a constant", self.status("NOT_CONST")[0]["reason"])
         self.assertIn("expression", self.status("STORAGE")[0]["reason"])
 
+    def test_comma_macros_are_not_constants(self):
+        # Parenthesized, `255, 255, 128` would fold to 128.
+        for name in ["WHITE_ARGS", "COMMA_EXPR", "NESTED_LIST", "STRING_LIST", "ORIGINS"]:
+            with self.subTest(name=name):
+                row = self.status(name)[0]
+                self.assertEqual(row["status"], "skipped")
+                self.assertIn("comma", row["reason"])
+        self.assertRegex(self.code, r"letUNEVALUATED:u(32|64)=4;")
+
     def test_output_does_not_depend_on_location(self):
         header = (
             "typedef struct { int a; } Anon;\n"

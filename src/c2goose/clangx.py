@@ -58,3 +58,15 @@ def is_anonymous_record(cursor):
     return bool(_lib().clang_Cursor_isAnonymousRecordDecl(cursor))
 
 
+BINARY_COMMA = 33  # CXBinaryOperator_Comma
+
+
+def has_comma_operator(cursor):
+    if cursor.kind == CursorKind.CXX_UNARY_EXPR:  # sizeof and _Alignof do not evaluate
+        return False
+    if (
+        cursor.kind == CursorKind.BINARY_OPERATOR
+        and _lib().clang_getCursorBinaryOperatorKind(cursor) == BINARY_COMMA
+    ):
+        return True
+    return any(has_comma_operator(c) for c in cursor.get_children())
