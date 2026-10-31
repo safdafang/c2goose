@@ -22,6 +22,33 @@ LIMITS = {
     "u64": (0, 1 << 64),
 }
 BYTE_KINDS = (TK.CHAR_S, TK.CHAR_U, TK.SCHAR, TK.UCHAR)
+SITE_MACROS = {
+    "__FILE__", "__LINE__", "__COUNTER__", "__BASE_FILE__", "__FILE_NAME__",
+    "__INCLUDE_LEVEL__", "__DATE__", "__TIME__", "__TIMESTAMP__",
+}  # fmt: skip
+
+
+def site_dependent(names, definitions):
+    memo = {}
+
+    def reaches(name, stack):
+        if name in SITE_MACROS:
+            return True
+        if name in memo:
+            return memo[name]
+        n = definitions.get(name)
+        if n is None or name in stack:
+            return False
+        stack.add(name)
+        body = list(n.get_tokens())[1:]
+        found = any(reaches(t.spelling, stack) for t in body if t.kind.name == "IDENTIFIER")
+        stack.discard(name)
+        memo[name] = found
+        return found
+
+    return {name for name in names if reaches(name, set())}
+
+
 OPENERS = {"(", "[", "{"}
 CLOSERS = {")": "(", "]": "[", "}": "{"}
 

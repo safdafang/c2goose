@@ -445,6 +445,31 @@ class MappingTests(unittest.TestCase):
                 source,
             )
 
+    def test_site_dependent_macros_are_skipped(self):
+        for name in ["HERE", "LINE_NO", "BUILT", "UNIQUE", "BUILT_LATER", "LINE_TEXT"]:
+            with self.subTest(name=name):
+                row = self.status(name)[0]
+                self.assertEqual(row["status"], "skipped")
+                self.assertIn("where or when it expands", row["reason"])
+
+    def test_site_fallbacks(self):
+        base = self.root / "site"
+        base.mkdir()
+        header = base / "site.h"
+        header.write_text(
+            "#define BUILT __DATE__\n#define STAMP __TIME__\n#define HERE __FILE__\n#define OK 1\n"
+        )
+        args = [str(header), "--name", "site", "-o", str(base / "pkg")]
+        with mock.patch("c2goose.macros.site_dependent", return_value=set()):
+            self.assertEqual(cli.main(args), 0)
+        report = json.loads((base / "pkg" / "report.json").read_text())
+        rows = {r["name"]: r for r in report}
+        for name in ["BUILT", "STAMP", "HERE"]:
+            with self.subTest(name=name):
+                self.assertEqual(rows[name]["status"], "skipped")
+        self.assertIn("probe file", rows["HERE"]["reason"])
+        self.assertEqual(rows["OK"]["status"], "mapped")
+
     def test_adapter_rejects_another_target(self):
         def errors(*extra):
             args = ["-I" + str(self.root), *system_args(), *extra]
