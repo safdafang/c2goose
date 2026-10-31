@@ -44,6 +44,20 @@ def is_windows(index, args):
     return any(c.spelling == "c2goose_windows" for c in tu.cursor.get_children())
 
 
+STANDARD_INCLUDES = "#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n"
+
+LATE_INCLUDES = "#include <stdio.h>\n#include <stdlib.h>\n"
+ADAPTER_SUPPORT = LATE_INCLUDES + (
+    "static inline void c2g_check_aligned(const void *p, size_t align, const char *fn,\n"
+    "                                     const char *param) {\n"
+    "    if ((uintptr_t)p % align == 0) return;\n"
+    '    fprintf(stderr, "%s: %s at %p is not aligned to %u bytes, as C requires for its "\n'
+    '            "type. Goose storage is packed and does not guarantee that. Unless the "\n'
+    '            "library keeps the address, pass it with an in, out or inout mode, which "\n'
+    '            "copies it.\\n", fn, param, p, (unsigned)align);\n'
+    "    abort();\n"
+    "}\n"
+)
 ABI_SIZES = ["long", "void *", "wchar_t", "size_t"]
 ABI_SIGNEDNESS = ["char", "wchar_t"]
 PLATFORM = {

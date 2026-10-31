@@ -389,6 +389,31 @@ class MappingTests(unittest.TestCase):
         self.assertIn("letBIGGEST_F:f32=3.4028235e38;", self.code)
         self.assertIn("letLOWEST_F:f32=-3.4028235e38;", self.code)
 
+    def test_adapter_c_compiles_whatever_the_header_names(self):
+        for expected in [
+            "fnSig_impl_get_handler(rec:constSig_impl&)->u64",
+            "fnsig_set(s:constSig&)->i32",
+            "fntwin(x:i32)->i32",
+            "fntwin_inline(x:i32)->i32",
+            "fnget_memory_functions(malloc_func:u64&)",
+            "fnCB_get_flag(rec:constCB&)->u32",
+            "fnCB_set_other(",
+            "fnCU_set_f(",
+            "fnbump(p:constPair&,result_out:Pair&)",
+        ]:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.code)
+        self.assertNotIn("CB_set_flag", self.code)
+        self.assertNotIn("CU_set_ro", self.code)
+        self.assertIn("read-only flag", self.status("CB")[0]["reason"])
+
+    def test_adapter_error_drops_one_declaration(self):
+        row = self.status("gone")[0]
+        self.assertEqual(row["status"], "skipped")
+        self.assertIn("adapter does not compile", row["reason"])
+        self.assertIn("unavailable", row["reason"])
+        self.assertNotIn("fngone(", self.code)
+
     def test_ref_alignment_is_checked(self):
         self.assertIn("warning: p needs 16-byte alignment", self.status("vec_first")[0]["reason"])
         adapter = (self.pkg / "adapter.c").read_text()
