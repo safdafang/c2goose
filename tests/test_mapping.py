@@ -513,6 +513,34 @@ class MappingTests(unittest.TestCase):
         other = "aarch64-linux-gnu" if x86 else "x86_64-linux-gnu"
         self.assertIn("package generated for", errors("--target=" + other))
 
+    def test_headers_are_included_by_path(self):
+        base = self.root / "shadow"
+        files = {
+            "a/x.h": "static inline long long scale(long long v) { return v; }\n",
+            "b/x.h": "static inline int scale(int v) { return v; }\n",
+            "b/y.h": "static inline int other(int v) { return v; }\n",
+            "b/stddef.h": "#error not the standard stddef.h\n",
+            "b/signal.h": "#include <signal.h>\n",
+            "c/lib.h": "#include <libconf.h>\nstatic inline int conf(void) { return LIBCONF; }\n",
+            "c/libconf.h": "#define LIBCONF 7\n",
+        }
+        for path, text in files.items():
+            (base / path).parent.mkdir(parents=True, exist_ok=True)
+            (base / path).write_text(text)
+        headers = [base / "b" / "y.h", base / "a" / "x.h", base / "c" / "lib.h"]
+        cmd = [sys.executable, "-m", "c2goose", *map(str, headers), "--name", "sh"]
+        subprocess.run(cmd + ["-o", str(base / "sh")], check=True)
+        code = re.sub(r"\s+", "", (base / "sh" / "sh.goose").read_text())
+        self.assertIn("fnscale(v:i64)->i64", code)
+        self.assertIn('"../c"', (base / "sh" / "sh.build").read_text())
+        self.assertNotIn('"../b"', (base / "sh" / "sh.build").read_text())
+        app = base / "app.goose"
+        app.write_text(
+            'import sh from "./sh";\n'
+            "fn main() { assert(sh::scale(5000000000) == 5000000000 && sh::conf() == 7); }\n"
+        )
+        goose("run", app)
+
     def test_output_can_change_package(self):
         base = self.root / "swap"
         base.mkdir()
