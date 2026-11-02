@@ -495,6 +495,20 @@ class MappingTests(unittest.TestCase):
         self.assertIn("probe file", rows["HERE"]["reason"])
         self.assertEqual(rows["OK"]["status"], "mapped")
 
+    def test_array_parameters(self):
+        for expected in [
+            "fnmake_pipe(fd:i32&)->i32",
+            "fncount_args(argc:i32,argv:u64)->i32",
+            "fnfirst_char(names:u64)->i32",
+            "fnfill(buf:u8&)->i32",
+            "fnvec4f_first(v:u64)->f32",
+        ]:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.code)
+        row = self.status("copy_pair")[0]
+        self.assertEqual(row["status"], "skipped")
+        self.assertIn("array parameter takes token, bytes or ref", row["reason"])
+
     def test_adapter_rejects_another_target(self):
         def errors(*extra):
             args = ["-I" + str(self.root), *system_args(), *extra]
