@@ -509,6 +509,11 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(row["status"], "skipped")
         self.assertIn("array parameter takes token, bytes or ref", row["reason"])
 
+    def test_harmless_function_attributes(self):
+        for name in ["a_asm", "annotated", "aligned_fn"]:
+            with self.subTest(name=name):
+                self.assertEqual(self.status(name)[0]["status"], "shimmed")
+
     def test_adapter_rejects_another_target(self):
         def errors(*extra):
             args = ["-I" + str(self.root), *system_args(), *extra]
