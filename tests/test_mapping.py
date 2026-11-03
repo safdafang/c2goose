@@ -560,6 +560,28 @@ class MappingTests(unittest.TestCase):
         )
         goose("run", app)
 
+    def test_compiler_command_with_arguments(self):
+        self.assertEqual(cli.compiler("ccache gcc -O1"), (["ccache", "gcc", "-O1"], "gcc"))
+        base = self.root / "cc"
+        base.mkdir()
+        header = base / "c.h"
+        header.write_text("static inline int c(void) { return 1; }\n")
+        cmd = [sys.executable, "-m", "c2goose", str(header), "--name", "c", "--verify"]
+        cc = "cl /nologo" if os.name == "nt" else "cc -std=c11"
+        env = {**os.environ, "CC": cc}
+        subprocess.run(cmd + ["-o", str(base / "c")], check=True, env=env)
+        gcc = shutil.which("gcc")
+        if not gcc or sys.platform != "linux":
+            return
+        machine = subprocess.check_output([gcc, "-dumpmachine"], text=True).strip()
+        same = cmd + ["-o", str(base / "same"), "--cc", "gcc", "--target", machine]
+        subprocess.run(same, check=True)
+        other = machine.replace("-linux", "-pc-linux", 1)
+        wrong = cmd + ["-o", str(base / "wrong"), "--cc", "gcc", "--target", other]
+        done = subprocess.run(wrong, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn(f"builds for {machine}, not {other}", done.stderr)
+
     def test_output_can_change_package(self):
         base = self.root / "swap"
         base.mkdir()

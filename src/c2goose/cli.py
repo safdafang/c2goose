@@ -40,6 +40,30 @@ from .mapping import Bindings, ident
 STATUSES = ("mapped", "shimmed", "skipped", "filtered", "ignored", "duplicate", "forward")
 
 
+def comment(text):
+    """text for one line of a // comment: control characters become ?."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def compiler(cc):
+    """Split --cc into argv and the driver name (`ccache gcc` -> gcc)."""
+    argv = shlex.split(cc, posix=os.name != "nt")
+    if os.name == "nt":
+        argv = [w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w for w in argv]
+    if not argv:
+        raise ValueError("--cc names no compiler")
+    words = [w for w in argv if not w.startswith("-") and not (os.name == "nt" and w[0] == "/")]
+    return argv, Path(words[-1] if words else argv[0]).stem.lower()
+
+
+def is_clang(cc):
+    try:
+        run = subprocess.run([*cc, "--version"], capture_output=True, text=True)
+    except OSError:
+        return False
+    return "clang" in run.stdout.lower()
+
+
 def generate(headers, name, output, cfg, flags, goose, verify, rejected=None):
     if ident(name) != name:
         raise ValueError("choose a non-reserved package identifier")
