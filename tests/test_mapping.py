@@ -514,6 +514,26 @@ class MappingTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.status(name)[0]["status"], "shimmed")
 
+    def test_layout_probe_keeps_goose_includes_out(self):
+        base = self.root / "libm"
+        base.mkdir()
+        (base / "ms.h").write_text(
+            "struct P { int a; double b; };\n"
+            "static inline int fdim(int a, int b) { return a - b; }\n"
+            "static inline int p_a(struct P p) { return p.a; }\n"
+        )
+        cmd = [sys.executable, "-m", "c2goose", str(base / "ms.h"), "--name", "ms"]
+        subprocess.run(cmd + ["-o", str(base / "ms"), "--verify"], check=True)
+        app = base / "app.goose"
+        app.write_text(
+            'import ms from "./ms";\n'
+            "fn main() {\n"
+            "    var p = ms::P { 5, 0.5 };\n"
+            "    assert(ms::fdim(7, 3) == 4 && ms::p_a(p) == 5);\n"
+            "}\n"
+        )
+        goose("run", app)
+
     def test_adapter_rejects_another_target(self):
         def errors(*extra):
             args = ["-I" + str(self.root), *system_args(), *extra]
