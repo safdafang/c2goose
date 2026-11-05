@@ -580,6 +580,51 @@ class MappingTests(unittest.TestCase):
         )
         goose("run", app)
 
+    def test_opaque_and_filters(self):
+        pkg = self.root / "handles"
+        generate(
+            self.header,
+            "handles",
+            pkg,
+            {"allow": ["Pair", "Word.*", "bump"], "block": ["Word2"], "opaque": ["Pair"]},
+        )
+        report = json.loads((pkg / "report.json").read_text())
+        self.assertTrue(any(r["name"] == "Word2" and r["status"] == "filtered" for r in report))
+        self.assertTrue(any(r["name"] == "bump" and r["status"] == "skipped" for r in report))
+        self.assertIn("type Pair", (pkg / "handles.goose").read_text())
+
+    def test_config_is_validated(self):
+        base = self.root / "config"
+        base.mkdir()
+        header = base / "v.h"
+        header.write_text("typedef struct Pair { int x; } Pair;\nint pair_a(Pair *p);\n")
+        cfg = base / "v.json"
+        cmd = [sys.executable, "-m", "c2goose", str(header), "--name", "v"]
+        cmd += ["-o", str(base / "v"), "--config", str(cfg)]
+
+        def run(value):
+            cfg.write_text(json.dumps(value))
+            return subprocess.run(cmd, capture_output=True, text=True)
+
+        for value, message in [
+            ({"allow": "pair_a"}, "config allow: expected a list of strings"),
+            ({"opaque": "Pair"}, "config opaque: expected a list of strings"),
+            ({"allow": ["(unclosed"]}, "config allow[0]: invalid regex"),
+            ({"rename": ["x"]}, "config rename: expected an object"),
+            ({"wrappers": [{"signature": "int f(void)"}]}, "config wrappers[0]"),
+            ({"params": {"pair_a": "ref"}}, "config params.pair_a: expected an object"),
+            ({"params": {"pair_a": {"p": "reff"}}}, "config params.pair_a.p: unknown mode"),
+            ({"build": {"c_flags": ["-O1"]}}, "config build.c_flags"),
+        ]:
+            with self.subTest(value=value):
+                done = run(value)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn(message, done.stderr)
+        done = run({"rename": {"nothere": "x"}, "params": {"pair_aa": {"p": "ref"}}})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("config rename names nothing in the headers: nothere", done.stderr)
+        self.assertIn("config params names nothing in the headers: pair_aa", done.stderr)
+
     def test_compiler_command_with_arguments(self):
         self.assertEqual(cli.compiler("ccache gcc -O1"), (["ccache", "gcc", "-O1"], "gcc"))
         base = self.root / "cc"
