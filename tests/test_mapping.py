@@ -593,6 +593,25 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(any(r["name"] == "bump" and r["status"] == "skipped" for r in report))
         self.assertIn("type Pair", (pkg / "handles.goose").read_text())
 
+    def test_adapter_symbols_do_not_collide(self):
+        base = self.root / "collide"
+        base.mkdir()
+        (base / "one.h").write_text("static inline int c(void) { return 1; }\n")
+        (base / "two.h").write_text("static inline int b_c(void) { return 2; }\n")
+        for header, name in [("one.h", "a_b"), ("two.h", "a")]:
+            cmd = [sys.executable, "-m", "c2goose", str(base / header), "--name", name]
+            subprocess.run(cmd + ["-o", str(base / name)], check=True)
+        self.assertIn('"c2g_a_b_c_g3"', (base / "a_b" / "a_b.goose").read_text())
+        app = base / "app.goose"
+        app.write_text(
+            'import a_b from "./a_b";\nimport a from "./a";\n'
+            "fn main() { assert(a_b::c() == 1 && a::b_c() == 2); }\n"
+        )
+        goose("run", app)
+        exe = base / ("app.exe" if os.name == "nt" else "app")
+        goose("build", app, "-o", exe)
+        subprocess.run([str(exe)], check=True)
+
     def test_clang_args_stay_out_of_the_build(self):
         base = self.root / "flags"
         base.mkdir()
