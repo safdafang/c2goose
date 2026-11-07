@@ -593,6 +593,27 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(any(r["name"] == "bump" and r["status"] == "skipped" for r in report))
         self.assertIn("type Pair", (pkg / "handles.goose").read_text())
 
+    def test_clang_args_stay_out_of_the_build(self):
+        base = self.root / "flags"
+        base.mkdir()
+        header = base / "f.h"
+        header.write_text("static inline int f(void) { return 1; }\n")
+        cmd = [sys.executable, "-m", "c2goose", str(header), "--name", "cf"]
+        cmd += ["-o", str(base / "cf")]
+        cfg = base / "cf.json"
+        cfg.write_text(json.dumps({"build": {"c_flags_cc": ["-O1"], "c_flags_msvc": ["/O1"]}}))
+        extra = ["--clang-arg=-ferror-limit=100", "--config", str(cfg), "--verify"]
+        subprocess.run(cmd + extra, check=True)
+        side = (base / "cf" / "cf.build").read_text()
+        self.assertNotIn("ferror-limit", side)
+        self.assertIn('c_flags_cc = ["-O1"];', side)
+        app = base / "app.goose"
+        app.write_text('import cf from "./cf";\nfn main() { assert(cf::f() == 1); }\n')
+        goose("run", app)
+        bad = subprocess.run(cmd + ["--clang-arg=-DX=1"], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("pass it as -D", bad.stderr)
+
     def test_config_is_validated(self):
         base = self.root / "config"
         base.mkdir()
