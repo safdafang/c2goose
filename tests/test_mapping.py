@@ -447,6 +447,14 @@ class MappingTests(unittest.TestCase):
         kinds = {r["kind"] for r in self.report}
         self.assertFalse(kinds & {"MACRO_INSTANTIATION", "INCLUSION_DIRECTIVE"})
 
+    def test_reproducible(self):
+        def snapshot():
+            return {p.name: p.read_bytes() for p in self.pkg.iterdir() if p.is_file()}
+
+        expected = snapshot()
+        subprocess.run(self.cmd, check=True)
+        self.assertEqual(expected, snapshot())
+
     def test_layout_oracle_detects_corruption(self):
         probe = self.root / "layout.goose"
         probe.write_text(
@@ -664,6 +672,11 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("config rename names nothing in the headers: nothere", done.stderr)
         self.assertIn("config params names nothing in the headers: pair_aa", done.stderr)
+
+    def test_banner_is_one_comment_line_each(self):
+        self.assertEqual(cli.comment("v1\nx\x00y "), "v1?x?y?")
+        first = (self.pkg / "bind.goose").read_text().splitlines()[0]
+        self.assertRegex(first, r"^// c2goose \S+ \(.+\)$")
 
     def test_compiler_command_with_arguments(self):
         self.assertEqual(cli.compiler("ccache gcc -O1"), (["ccache", "gcc", "-O1"], "gcc"))
