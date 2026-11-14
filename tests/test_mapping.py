@@ -750,3 +750,56 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(goose_float(1.401298464324817e-45, 32), "1.0e-45")
         self.assertEqual(goose_string(b'a"b\\c\n\x01'), '"a\\"b\\\\c\\n\\x01"')
 
+    def test_sdk_only_for_macos_targets(self):
+        with (
+            mock.patch.object(frontend.sys, "platform", "darwin"),
+            mock.patch.dict(os.environ, {"SDKROOT": "/sdk"}),
+        ):
+            self.assertEqual(sdk_args(), ["-isysroot", "/sdk"])
+            self.assertEqual(sdk_args("arm64-apple-macos14"), ["-isysroot", "/sdk"])
+            self.assertEqual(sdk_args("x86_64-apple-darwin"), ["-isysroot", "/sdk"])
+            self.assertEqual(sdk_args("x86_64-unknown-linux-gnu"), [])
+            self.assertEqual(sdk_args("arm64-apple-ios17"), [])
+            self.assertEqual(sdk_args(None, ["--sysroot=/other"]), [])
+            self.assertEqual(sdk_args(None, ["-isysroot", "/other"]), [])
+        with mock.patch.object(frontend.sys, "platform", "linux"):
+            self.assertEqual(sdk_args(), [])
+
+    def test_builtin_headers_come_from_a_matching_clang(self):
+        found = {}
+
+        def run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, stdout=found[cmd[0]])
+
+        def check(name, version, warned):
+            found.clear()
+            found["/bin/" + name] = version
+            frontend._host_clang.cache_clear()
+            with (
+                mock.patch.object(frontend, "libclang_major", lambda: 18),
+                mock.patch.object(
+                    frontend.shutil,
+                    "which",
+                    lambda e: "/bin/" + e if "/bin/" + e in found else None,
+                ),
+                mock.patch.object(frontend.subprocess, "run", run),
+                mock.patch.object(frontend.subprocess, "check_output", lambda *a, **k: "/res\n"),
+            ):
+                resource, warning = frontend._host_clang()
+            with self.subTest(name=name, version=version):
+                self.assertEqual(resource, "/res" if name else None)
+                self.assertEqual(bool(warning), warned, warning)
+
+        self.assertEqual(system_args(resource_dir="/mine")[-1], str(Path("/mine/include")))
+        self.assertIsNone(frontend.toolchain_warning("/mine"))
+
+        try:
+            check("clang-18", "Ubuntu clang version 18.1.3", False)
+            check("clang", "clang version 18.1.8", False)
+            check("clang", "clang version 20.1.0", True)
+            check("clang", "Apple clang version 16.0.0 (clang-1600.0.26.6)", False)
+            check("", "", True)  # no clang at all
+        finally:
+            frontend._host_clang.cache_clear()
+
+

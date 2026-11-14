@@ -160,6 +160,59 @@ def parse(index, path, args, source=None, detailed=False):
     return tu
 
 
+@cache
+def _host_clang():
+    # the libclang wheel has no builtin headers (stddef.h etc), borrow them
+    major = libclang_major()
+    for exe in ([f"clang-{major}"] if major else []) + ["clang"]:
+        path = shutil.which(exe)
+        if not path:
+            continue
+        version = subprocess.run([path, "--version"], capture_output=True, text=True).stdout
+        resource = subprocess.check_output([path, "-print-resource-dir"], text=True).strip()
+        m = re.search(r"(Apple )?clang version (\d+)", version)
+        # apple clang has its own version numbers
+        if m and not m[1] and major and int(m[2]) != major:
+            return resource, (
+                f"builtin headers come from {path} (clang {m[2]}) but the parser is "
+                f"libclang {major}; install clang-{major} or pass --resource-dir"
+            )
+        return resource, None
+    return None, (
+        "no clang on PATH, so builtin headers such as stddef.h are missing; "
+        f"install clang-{major or ''} or pass --resource-dir"
+    )
+
+
+def sdk_args(target=None, clang_args=()):
+    if sys.platform != "darwin":
+        return []
+    if target and not re.search(r"-apple-(darwin|macos)", target):
+        return []
+    if any(a.startswith(("-isysroot", "--sysroot")) for a in clang_args):
+        return []
+    sdk = (
+        os.environ.get("SDKROOT")
+        or subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
+    )
+    return ["-isysroot", sdk]
+
+
+def system_args(target=None, resource_dir=None, clang_args=()):
+    args = sdk_args(target, clang_args)
+    if resource_dir is None and os.name != "nt":
+        resource_dir = _host_clang()[0]
+    if resource_dir:
+        args.extend(["-isystem", str(Path(resource_dir) / "include")])
+    return args
+
+
+def toolchain_warning(resource_dir=None):
+    if resource_dir is not None or os.name == "nt":
+        return None
+    return _host_clang()[1]
+
+
 def headers_source(files):
     return (
         PRELUDE

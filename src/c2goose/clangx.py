@@ -33,6 +33,16 @@ def _lib():
     return lib
 
 
+@cache
+def libclang_major():
+    fn = conf.lib.clang_getClangVersion
+    fn.argtypes = []
+    fn.restype = _CXString
+    text = _CXString.from_result(fn())
+    m = re.search(r"version (\d+)", text)
+    return int(m[1]) if m else None
+
+
 def evaluate(cursor):
     """(kind, value) or None."""
     lib = _lib()
