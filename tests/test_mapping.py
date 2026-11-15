@@ -443,6 +443,19 @@ class MappingTests(unittest.TestCase):
         self.assertIn("fninvoke(cb:u64,ctx:u64)->i32", self.code)
         self.assertIn("fntriple_address()->u64", self.code)
 
+    def test_diagnostics(self):
+        for name in ["many", "missing", "ignored", "TIMES2", "REMOVED", "NOT_CONST"]:
+            with self.subTest(name=name):
+                self.assertTrue(
+                    any(
+                        r["status"] == "skipped"
+                        and r["reason"]
+                        and r["line"] > 0
+                        and r["file"] == "fixture.h"
+                        for r in self.status(name)
+                    )
+                )
+
     def test_report_has_only_declarations(self):
         kinds = {r["kind"] for r in self.report}
         self.assertFalse(kinds & {"MACRO_INSTANTIATION", "INCLUSION_DIRECTIVE"})
@@ -587,6 +600,115 @@ class MappingTests(unittest.TestCase):
             "fn main() { assert(sh::scale(5000000000) == 5000000000 && sh::conf() == 7); }\n"
         )
         goose("run", app)
+
+    def test_runs_under_goose(self):
+        cfg = dict(self.cfg, block=["opaque_call", "callback_call", "foreign"])
+        generate(self.header, "bind", self.root / "run" / "bind", cfg)
+        app = self.root / "run" / "run.goose"
+        app.write_text(
+            """import bind from "./bind";
+struct Fds { a: i32, b: i32 }
+fn main() {
+    var p = bind::Pair { 2, 3, 4 };
+    var q = p;
+    bind::bump(p, q);
+    assert(q.next == 4 && q.first == 2 && q.tail == 4);
+    assert(bind::twice(9) == 18);
+    assert(bind::invoke(bind::triple_address(), 0) == 12);
+
+    var e = bind::Either { .. };
+    bind::Either_set_x(e, 1.5);
+    assert(bind::Either_get_x(e) == 1.5);
+    assert(bind::Either_get_y(e) == 1069547520);
+
+    var b = bind::Bits { .. };
+    bind::Bits_set_flag(b, 3);
+    bind::Bits_set_wide(b, 100);
+    b.after = -7;
+    assert(bind::Bits_get_flag(b) == 3 && bind::Bits_get_wide(b) == 100 && b.after == -7);
+
+    var w = bind::WithAnon { .. };
+    w.named.value = 5;
+    w.x = 6;
+    bind::WithAnon_set_i(w, 7);
+    assert(w.named.value == 5 && w.x == 6 && bind::WithAnon_get_i(w) == 7);
+
+    var c = bind::Counter { 41 };
+    bind::count_up(c);
+    assert(c.n == 42);
+    assert(bind::same(c, c) == 1);
+
+    // Members of unnamed nested records, written from Goose and read back by C.
+    var d = bind::Deep { .. };
+    d.id = 9;
+    bind::Deep_inner_set_lo(d.inner, 3);
+    bind::Deep_inner_set_hi(d.inner, 5);
+    bind::Deep_inner_u_set_i(d.inner.u, 77);
+    bind::Deep_cells_set_flag(d.cells[1], 1);
+    d.cells[1].a = -2;
+    assert(bind::Deep_inner_get_hi(d.inner) == 5 && bind::Deep_inner_get_lo(d.inner) == 3);
+    assert(bind::Deep_inner_u_get_i(d.inner.u) == 77);
+    assert(bind::Deep_cells_get_flag(d.cells[1]) == 1);
+    assert(bind::Deep_cells_get_flag(d.cells[0]) == 0);
+    assert(bind::deep_sum(d) == 93);
+
+    // Adapters around a member named like a macro, a foo/foo_inline pair, a
+    // typedef'd out local and const members.
+    var s = bind::Sig { .. };
+    bind::Sig_impl_set_handler(s.impl, 0);
+    assert(bind::sig_set(s) == 0 && bind::Sig_impl_get_handler(s.impl) == 0);
+    assert(bind::twin(1) == 2 && bind::twin_inline(1) == 3);
+    var f = 7 as u64;
+    bind::get_memory_functions(f);
+    assert(f == 0);
+    var cb = bind::CB { .. };
+    bind::CB_set_other(cb, 5);
+    assert(bind::CB_get_other(cb) == 5 && bind::CB_get_flag(cb) == 0);
+
+    // An array parameter in ref mode writes past its first element, and a call to
+    // an asm-labelled function reaches the symbol the label names.
+    var fds = Fds { 0, 0 };
+    assert(bind::make_pipe(fds.a) == 0 && fds.a == 3 && fds.b == 4);
+    assert(bind::a_asm(6) == 42);
+}
+"""
+        )
+        goose("check", app)
+        goose("run", app)
+
+    def test_export_trampoline_native_build(self):
+        # re-entry works on v2026.4, master makes it a runtime error
+        pkg = self.root / "events"
+        generate(
+            self.header,
+            "events",
+            pkg,
+            {
+                "allow": ["invoke_goose"],
+                "wrappers": [
+                    {
+                        "signature": "int bridge_cb(int value, void *user)",
+                        "body": "extern int32_t goose_callback(int32_t, uint64_t);"
+                        " return goose_callback(value, (uint64_t)(uintptr_t)user);",
+                    },
+                    {
+                        "signature": "int invoke_goose(int cookie)",
+                        "body": "return invoke(bridge_cb, (void *)(uintptr_t)cookie);",
+                    },
+                ],
+            },
+        )
+        app = self.root / "events_main.goose"
+        app.write_text(
+            'import events from "./events";\n'
+            'export "goose_callback" fn callback(value: i32, cookie: u64) -> i32 {\n'
+            "    value + (cookie as i32)\n"
+            "}\n"
+            "fn main() { assert(events::invoke_goose(6) == 10); }\n"
+        )
+        exe = self.root / ("callback.exe" if os.name == "nt" else "callback")
+        goose("build", app, "-o", exe)
+        subprocess.run([str(exe)], check=True)
 
     def test_opaque_and_filters(self):
         pkg = self.root / "handles"
