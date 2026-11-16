@@ -1,0 +1,17 @@
+{
+  "params": {
+    "deflate": {"strm": "ref"},
+    "deflateEnd": {"strm": "ref"},
+    "inflate": {"strm": "ref"},
+    "inflateEnd": {"strm": "ref"},
+    "deflate_init": {"strm": "ref"},
+    "inflate_init": {"strm": "ref"},
+    "compress": {"destLen": "inout"},
+    "uncompress": {"destLen": "inout"}
+  },
+  "wrappers": [
+    {"signature": "int deflate_init(z_stream *strm, int level)", "body": "return deflateInit(strm, level);"},
+    {"signature": "int inflate_init(z_stream *strm)", "body": "return inflateInit(strm);"},
+    {"signature": "uint64_t address_of(const unsigned char *bytes)", "body": "return (uint64_t)(uintptr_t)bytes;"}
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "block": [
+    "sqlite3_column_(database|table|origin)_name(16)?",
+    "sqlite3_mutex_(not)?held",
+    "sqlite3_rtree_.*",
+    "sqlite3_snapshot_.*",
+    "sqlite3_stmt_scanstatus.*",
+    "sqlite3_unlock_notify",
+    "sqlite3_win32_.*"
+  ],
+  "params": {
+    "sqlite3_open": {"ppDb": "out"},
+    "sqlite3_prepare_v2": {"ppStmt": "out"}
+  },
+  "wrappers": [
+    {"signature": "int copy_first(void *user, int count, char **values, char **names)", "body": "(void)names; if (count < 1 || !values[0]) return 1; strncpy((char *)user, values[0], 31); return 0;"},
+    {"signature": "char *quote_text(const char *text)", "body": "return sqlite3_mprintf(\"%Q\", text);"},
+    {"signature": "uint64_t address_of(unsigned char *bytes)", "body": "return (uint64_t)(uintptr_t)bytes;"}
+  ],
+  "addresses": ["copy_first"]
+}
