@@ -1,0 +1,9 @@
+{
+  "params": {
+    "strftime": {"arg3": "in"},
+    "local_date": {"stamp": "in", "result": "out"}
+  },
+  "wrappers": [
+    {"signature": "int local_date(const time_t *stamp, struct tm *result)", "body": "\n#ifdef _WIN32\nreturn localtime_s(result, stamp) == 0;\n#else\nreturn localtime_r(stamp, result) != NULL;\n#endif\n"}
+  ]
+}
