@@ -1,0 +1,10 @@
+# CI tools. Regenerate the pinned file after editing:
+#   uv pip compile --universal --generate-hashes --python-version 3.12 \
+#     .github/requirements-ci.in -o .github/requirements-ci.txt
+ruff
+build
+twine
+# Mirrors pyproject.toml so the package installs without network build
+# isolation; `pip check` in CI catches drift.
+setuptools>=77
+libclang==18.1.1
