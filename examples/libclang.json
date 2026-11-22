@@ -1,0 +1,12 @@
+{
+  "wrappers": [
+    {"signature": "CXCursor *child_slots(void)", "body": "static CXCursor slots[256]; return slots;"},
+    {"signature": "unsigned *child_total(void)", "body": "static unsigned total; return &total;"},
+    {"signature": "enum CXChildVisitResult collect_child(CXCursor cursor, CXCursor parent, CXClientData data)", "body": "(void)parent; (void)data; if (*child_total() < 256) child_slots()[(*child_total())++] = cursor; return CXChildVisit_Continue;"},
+    {"signature": "unsigned child_count(void)", "body": "return *child_total();"},
+    {"signature": "CXCursor child_at(unsigned i)", "body": "return child_slots()[i];"},
+    {"signature": "void reset_children(void)", "body": "*child_total() = 0;"}
+  ],
+  "addresses": ["collect_child"],
+  "build": {"c_libs_linux": ["clang"], "c_libs_macos": ["clang"], "c_libs_windows": ["libclang"]}
+}
