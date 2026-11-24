@@ -1,0 +1,4 @@
+include CHANGELOG.md SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md
+recursive-include examples *.json *.goose *.h
+recursive-include tests *.py
+recursive-include docs *.md
