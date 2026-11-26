@@ -1,0 +1,34 @@
+name: Wrong or failing bindings
+description: Generation fails, the output does not compile, or it behaves wrongly at run time
+labels: [bug]
+body:
+  - type: textarea
+    id: header
+    attributes:
+      label: C declaration
+      description: The smallest header snippet that shows the problem, or the library and version.
+      render: c
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and config
+      description: The c2goose command line and the relevant part of the config file.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened
+      description: The error, the generated Goose or adapter code, or the report.json entry, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `c2goose --version` and `goose version`, and your OS and C compiler.
+    validations:
+      required: true

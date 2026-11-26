@@ -1,0 +1,22 @@
+name: Unsupported C construct
+description: A declaration that is skipped, with a case for binding it
+labels: [enhancement]
+body:
+  - type: textarea
+    id: header
+    attributes:
+      label: C declaration
+      render: c
+    validations:
+      required: true
+  - type: input
+    id: reason
+    attributes:
+      label: Reason in report.json
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Goose output
+      description: What a hand-written binding would look like, if you know.
