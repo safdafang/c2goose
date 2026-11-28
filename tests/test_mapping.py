@@ -925,3 +925,5 @@ fn main() {
             frontend._host_clang.cache_clear()
 
 
+if __name__ == "__main__":
+    unittest.main()
