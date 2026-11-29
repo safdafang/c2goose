@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320">
+  <rect width="1280" height="320" rx="16" fill="#ffffff"/>
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="16" fill="none" stroke="#d0d7de"/>
+  <g font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace">
+    <text x="640" y="168" text-anchor="middle" font-size="92" font-weight="600" fill="#1f2328" letter-spacing="-2">c<tspan fill="#f28c28">2</tspan>goose</text>
+    <text x="640" y="226" text-anchor="middle" font-size="24" fill="#656d76">C headers &#8594; verified Goose bindings</text>
+  </g>
+</svg>

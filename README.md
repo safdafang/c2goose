@@ -1,4 +1,9 @@
-# c2goose
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img alt="c2goose" src="docs/assets/banner-light.svg" width="720">
+  </picture>
+</p>
 
 <p align="center">
   <a href="https://github.com/safdafang/c2goose/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/safdafang/c2goose/actions/workflows/ci.yml/badge.svg"></a>
@@ -15,6 +20,10 @@ Python or libclang afterwards.
 Layouts come from Clang for your target, not from c2goose. Every generated record is then checked with
 `_Static_assert`s against the C that Goose itself emits. If a record can't be proven, it goes to the report
 instead of the package.
+
+<p align="center">
+  <img alt="quick start" src="docs/assets/quickstart.gif" width="800">
+</p>
 
 ## Features
 
@@ -108,6 +117,10 @@ one parses C from Goose: of the 1,434 declarations in `clang-c/*.h`, all but thr
 
 Nothing is dropped silently. Anything c2goose can't bind ends up in `report.json` with its line number and
 a reason that says what to do instead.
+
+<p align="center">
+  <img alt="report" src="docs/assets/report.gif" width="800">
+</p>
 
 | Status | Meaning |
 |---|---|
