@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -24,7 +25,7 @@ from c2goose.frontend import system_args
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 URLS = {
     "zlib.tar.gz": (
-        "https://zlib.net/fossils/zlib-1.3.1.tar.gz",
+        "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
         "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
     ),
     "sqlite.zip": (
@@ -81,11 +82,19 @@ def fetch(names, cache, vendor):
         url, expected = URLS[name]
         path = cache / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists():
-            with urlopen(url, timeout=90) as src:
-                path.write_bytes(src.read())
-        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-            raise ValueError(f"incorrect digest for {path}")
+        if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            for attempt in range(3):
+                try:
+                    with urlopen(url, timeout=90) as src:
+                        data = src.read()
+                except OSError:
+                    data = b""
+                if hashlib.sha256(data).hexdigest() == expected:
+                    path.write_bytes(data)
+                    break
+                time.sleep(5 * (attempt + 1))
+            else:
+                raise ValueError(f"could not download {url} with the expected digest")
         if name.endswith(".gz"):
             with tarfile.open(path) as archive:
                 for f in archive.getmembers():
@@ -105,9 +114,14 @@ def host_time_h():
     unit = Index.create().parse(
         "clock_probe.c", args=system_args(), unsaved_files=[("clock_probe.c", "#include <time.h>")]
     )
-    return Path(
+    found = [
         next(i.include.name for i in unit.get_includes() if Path(i.include.name).name == "time.h")
-    )
+    ]
+    # newer macOS SDKs declare these in _time.h
+    for c in unit.cursor.get_children():
+        if c.kind.name == "FUNCTION_DECL" and c.spelling in ("time", "strftime"):
+            found.append(c.location.file.name)
+    return [Path(p) for p in dict.fromkeys(os.path.realpath(p) for p in found)]
 
 
 def run(*args, env=None, cwd=None):
@@ -192,7 +206,7 @@ def run_case(case, cache, root, goose):
         extra = ["-I", vendor]
         shutil.copyfile(EXAMPLES / "libclang_input.h", root / "libclang_input.h")
     else:
-        headers = [host_time_h()]
+        headers = host_time_h()
         if os.name != "nt":
             extra = ["-D_POSIX_C_SOURCE=200809L", "-D_DARWIN_C_SOURCE"]
     config = root / "config.json"
