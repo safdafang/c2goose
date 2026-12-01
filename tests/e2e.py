@@ -173,6 +173,8 @@ def run_case(case, cache, root, goose):
     if case == "z":
         headers = [vendor / "zlib.h", vendor / "zconf.h"]
         build["c_sources"] = ["../vendor/" + n + ".c" for n in ZLIB_SOURCES]
+        if os.name != "nt":
+            extra = ["-DZ_HAVE_UNISTD_H"]
     elif case == "sql":
         headers = [vendor / "sqlite3.h"]
         build["c_sources"] = ["../vendor/sqlite3.c"]
